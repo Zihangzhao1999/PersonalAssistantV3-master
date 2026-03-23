@@ -1,0 +1,44 @@
+version: "3.8"
+services:
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+
+  memory-api:
+    image: memory-layer-api
+    environment:
+      - REDIS_URL=redis://redis:6379
+
+  reasoning-event:
+    build: .
+    depends_on:
+      - redis
+      - memory-api
+    environment:
+      - REDIS_URL=redis://redis:6379
+      - MEMORY_API_URL=http://memory-api:8000
+    command: python main_event.py
+
+  reasoning-api:
+    build: .
+    depends_on:
+      - redis
+      - memory-api
+    ports:
+      - "8001:8001"
+    environment:
+      - REDIS_URL=redis://redis:6379
+      - MEMORY_API_URL=http://memory-api:8000
+      - API_PORT=8001
+    command: python main_api.py
+
+  reasoning-schedule:
+    build: .
+    depends_on:
+      - redis
+      - memory-api
+    environment:
+      - REDIS_URL=redis://redis:6379
+      - MEMORY_API_URL=http://memory-api:8000
+    command: python main_schedule.py

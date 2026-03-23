@@ -1,0 +1,80 @@
+"""Background collection service that bridges reasoning outputs into the output store."""
+
+from __future__ import annotations
+
+import threading
+from dataclasses import dataclass, field
+from typing import Callable
+
+from output_layer.backend.consumers.briefing_consumer import BriefingConsumer
+from output_layer.backend.consumers.email_consumer import EmailConsumer
+from output_layer.backend.consumers.risk_consumer import RiskConsumer
+from output_layer.backend.consumers.task_consumer import TaskConsumer
+from output_layer.backend.store import OutputStore
+
+
+@dataclass
+class OutputCollectorService:
+    """Continuously consume reasoning outputs and fan them into storage plus WebSocket updates."""
+    store: OutputStore = field(default_factory=OutputStore)
+    broadcaster: Callable[[str, dict], None] | None = None
+
+    def __post_init__(self):
+        """Create one consumer per reasoning output type and initialize lifecycle state."""
+        self.consumers = {
+            "risks": RiskConsumer(),    # 风险雷达消费者
+            "tasks": TaskConsumer(),    # 任务消费者
+            "briefings": BriefingConsumer(),    # 战略简报消费者
+            "drafts": EmailConsumer(),  # 邮件草稿消费者
+        }
+        self._stop_event = threading.Event()
+        self._threads: list[threading.Thread] = []
+        self._started = False
+
+    def _handle_payload(self, key: str, payload: dict) -> None:
+        """Route one consumed payload to the matching persistence and broadcast handlers."""
+        if key == "risks":
+            self.store.save_risks(payload)
+        elif key == "tasks":
+            self.store.save_tasks(payload)
+        elif key == "briefings":
+            self.store.save_briefing(payload)
+        elif key == "drafts":
+            self.store.save_drafts(payload)
+        if self.broadcaster is not None:
+            self.broadcaster(key, self.store.web_formatter.format(key, payload))
+
+    def process_available(self) -> dict[str, int]:
+        """Drain any currently available consumer payloads in a single synchronous pass."""
+        processed = {"risks": 0, "tasks": 0, "briefings": 0, "drafts": 0}
+        for key, consumer in self.consumers.items():
+            for payload in consumer.consume_available():
+                self._handle_payload(key, payload)
+                processed[key] += 1
+        return processed
+
+    def start_background(self) -> None:
+        """Start one daemon thread per consumer for the formal Redis-subscription path."""
+        if self._started:
+            return
+        self._started = True
+        self._stop_event.clear()
+        for key, consumer in self.consumers.items():
+            thread = threading.Thread(
+                target=consumer.listen_forever,
+                args=(lambda payload, output_key=key: self._handle_payload(output_key, payload), self._stop_event),
+                daemon=True,
+                name=f"output-consumer-{key}",
+            )
+            thread.start()
+            self._threads.append(thread)
+
+    def stop_background(self) -> None:
+        """Request all background consumers to stop and wait briefly for exit."""
+        if not self._started:
+            return
+        self._stop_event.set()
+        for thread in self._threads:
+            thread.join(timeout=1.0)
+        self._threads.clear()
+        self._started = False

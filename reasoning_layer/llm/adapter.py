@@ -1,0 +1,183 @@
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+
+from reasoning_layer.feedback.model_updater import ModelUpdater
+from reasoning_layer.llm.qwen_client import QwenClient, QwenClientError
+
+
+@dataclass
+class LLMAdapter:
+    client: QwenClient = field(default_factory=QwenClient.from_settings)
+
+    def is_enabled(self) -> bool:
+        return self.client.is_enabled()
+
+    def answer_question(self, question: str, documents: list[dict]) -> str:
+        qa_suffix = self._build_suffix("qa")
+        sources_text = "\n\n".join(
+            f"Source {index + 1} ({doc.get('perception_id', 'unknown')}): {doc.get('content_preview', '')}"
+            for index, doc in enumerate(documents)
+        )
+        messages = [
+            {
+                "role": "system",
+                "content": (
+                    "You answer only from the provided enterprise context. "
+                    "If the context is insufficient, say so clearly. "
+                    "Do not invent facts outside the sources."
+                    f"{qa_suffix}"
+                ).strip(),
+            },
+            {
+                "role": "user",
+                "content": f"Question: {question}\n\nEnterprise context:\n{sources_text}",
+            },
+        ]
+        return self.client.chat(messages)
+
+    def generate_briefing(
+        self,
+        time_period: str,
+        focus_areas: list[str] | None,
+        events: list[dict],
+        risks: list,
+        tasks: list,
+    ) -> dict:
+        briefing_suffix = self._build_suffix("briefing")
+        focus_text = ", ".join(focus_areas or []) or "none"
+        event_text = "\n".join(f"- {event.get('content_preview', '')}" for event in events[:10])
+        risk_text = "\n".join(f"- {risk.description}" for risk in risks[:5]) or "- none"
+        task_text = "\n".join(f"- {task.title}" for task in tasks[:5]) or "- none"
+        messages = [
+            {
+                "role": "system",
+                "content": (
+                    "You generate concise enterprise briefings. "
+                    "Return strict JSON with keys summary and sections. "
+                    "sections must be a list of objects with title and content."
+                    f"{briefing_suffix}"
+                ).strip(),
+            },
+            {
+                "role": "user",
+                "content": (
+                    f"Time period: {time_period}\n"
+                    f"Focus areas: {focus_text}\n\n"
+                    f"Recent events:\n{event_text or '- none'}\n\n"
+                    f"Detected risks:\n{risk_text}\n\n"
+                    f"Detected tasks:\n{task_text}"
+                ),
+            },
+        ]
+        return self._chat_json(messages, required_string_fields=["summary"], list_fields=["sections"])
+
+    def detect_risks(self, events: list[dict]) -> list[dict]:
+        if not events:
+            return []
+        risk_suffix = self._build_suffix("risks")
+        event_text = "\n".join(
+            f"- {event.get('perception_id', 'unknown')}: {event.get('content_preview', '')}"
+            for event in events[:12]
+        )
+        payload = self._chat_json(
+            [
+                {
+                    "role": "system",
+                    "content": (
+                    "You extract enterprise risk signals from recent events. "
+                    "Return strict JSON with key risks, a list of objects containing "
+                    "risk_type, level, score, description, related_entities, evidence."
+                    f"{risk_suffix}"
+                    ).strip(),
+                },
+                {"role": "user", "content": f"Recent events:\n{event_text}"},
+            ]
+        )
+        risks = payload.get("risks", [])
+        if not isinstance(risks, list):
+            raise QwenClientError("qwen risk payload risks must be a list")
+        return [item for item in risks if isinstance(item, dict)]
+
+    def extract_tasks(self, event: dict) -> list[dict]:
+        task_suffix = self._build_suffix("tasks")
+        payload = self._chat_json(
+            [
+                {
+                    "role": "system",
+                    "content": (
+                        "You extract tasks from enterprise context. "
+                        "Return strict JSON with key tasks, a list of objects containing "
+                        "title, description, assignee, priority, due_date, task_type."
+                        f"{task_suffix}"
+                    ).strip(),
+                },
+                {
+                    "role": "user",
+                    "content": (
+                        f"Source event id: {event.get('perception_id', 'unknown')}\n"
+                        f"Content: {event.get('content_preview', '')}\n"
+                        f"Entities: {event.get('entities', [])}"
+                    ),
+                },
+            ]
+        )
+        tasks = payload.get("tasks", [])
+        if not isinstance(tasks, list):
+            raise QwenClientError("qwen task payload tasks must be a list")
+        return [item for item in tasks if isinstance(item, dict)]
+
+    def simulate(self, mode: str, prompt: str, context: list[dict]) -> dict:
+        simulate_suffix = self._build_suffix("simulate")
+        context_text = "\n".join(f"- {item.get('content_preview', '')}" for item in context[:10]) or "- none"
+        return self._chat_json(
+            [
+                {
+                    "role": "system",
+                    "content": (
+                        "You perform enterprise simulations and forecasts. "
+                        "Return strict JSON object with the requested fields only."
+                        f"{simulate_suffix}"
+                    ).strip(),
+                },
+                {
+                    "role": "user",
+                    "content": f"Mode: {mode}\nRequest: {prompt}\nContext:\n{context_text}",
+                },
+            ]
+        )
+
+    def _chat_json(self, messages: list[dict[str, str]], required_string_fields: list[str] | None = None, list_fields: list[str] | None = None) -> dict:
+        raw = self.client.chat(messages)
+        payload = self._parse_json_payload(raw)
+        for field_name in required_string_fields or []:
+            if not isinstance(payload.get(field_name), str):
+                raise QwenClientError(f"qwen payload is missing {field_name}")
+        for field_name in list_fields or []:
+            if not isinstance(payload.get(field_name, []), list):
+                raise QwenClientError(f"qwen payload field {field_name} must be a list")
+        return payload
+
+    def _parse_json_payload(self, raw: str) -> dict:
+        cleaned = raw.strip()
+        if cleaned.startswith("```"):
+            cleaned = cleaned.strip("`")
+            if cleaned.lower().startswith("json"):
+                cleaned = cleaned[4:].strip()
+        try:
+            payload = json.loads(cleaned)
+        except json.JSONDecodeError as exc:
+            raise QwenClientError(f"qwen returned invalid json: {exc}") from exc
+        if not isinstance(payload, dict):
+            raise QwenClientError("qwen payload must be a JSON object")
+        return payload
+
+    def _build_suffix(self, section: str) -> str:
+        adjustments = ModelUpdater().load_adjustments()
+        suffixes = []
+        suffixes.extend(adjustments.get("qwen_prompt_suffixes", {}).get("global", []))
+        suffixes.extend(adjustments.get("qwen_prompt_suffixes", {}).get(section, []))
+        if adjustments.get("source_grounding_required"):
+            suffixes.append("When evidence is insufficient, say that the enterprise context is insufficient instead of guessing.")
+        return (" " + " ".join(suffixes).strip()) if suffixes else ""

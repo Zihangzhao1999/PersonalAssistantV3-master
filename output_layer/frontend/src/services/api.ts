@@ -1,0 +1,241 @@
+// Frontend API helpers for the Output UI and its authenticated preference flows.
+
+export type RiskPayload = {
+  total_risks: number;
+  high_risk_count: number;
+  medium_risk_count: number;
+  low_risk_count: number;
+  by_type: Record<string, number>;
+  heatmap_rows: Array<{ risk_type: string; high: number; medium: number; low: number; max_score: number }>;
+  risks: Array<Record<string, any>>;
+};
+
+export type TaskPayload = {
+  tasks: Array<Record<string, any>>;
+  reminder_summary: Record<string, number>;
+};
+
+export type BriefingPayload = {
+  briefings: Array<Record<string, any>>;
+};
+
+export type DraftPayload = {
+  drafts: Array<Record<string, any>>;
+};
+
+export type NotificationPayload = {
+  notifications: Array<Record<string, any>>;
+};
+
+export type KnowledgeAnswerPayload = {
+  answer_id: string;
+  question: string;
+  answer: string;
+  confidence: number;
+  sources: Array<Record<string, any>>;
+  follow_up_questions: string[];
+};
+
+export type AuthPayload = {
+  token: string;
+  user: Record<string, any>;
+};
+
+export type PreferencePayload = {
+  preference: Record<string, any>;
+};
+
+export type HealthPayload = {
+  status: string;
+  service?: string;
+};
+
+export type ApiRequestErrorKind = "http" | "network";
+
+const API_BASE = (import.meta as any).env?.VITE_API_BASE_URL || "http://127.0.0.1:8002";
+const TOKEN_STORAGE_KEY = "agent-analysis-output-token";
+
+export class ApiRequestError extends Error {
+  readonly path: string;
+  readonly kind: ApiRequestErrorKind;
+  readonly status?: number;
+
+  constructor(path: string, message: string, kind: ApiRequestErrorKind, status?: number) {
+    super(message);
+    this.name = "ApiRequestError";
+    this.path = path;
+    this.kind = kind;
+    this.status = status;
+  }
+}
+
+function getStoredToken() {
+  // Token persistence stays local to the browser because auth is optional in default runs.
+  if (typeof window === "undefined") {
+    return "";
+  }
+  return window.localStorage.getItem(TOKEN_STORAGE_KEY) || "";
+}
+
+function buildHeaders(extraHeaders: HeadersInit = {}) {
+  // Protected endpoints automatically receive the stored bearer token when one exists.
+  const token = getStoredToken();
+  return {
+    "Content-Type": "application/json",
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    ...extraHeaders
+  };
+}
+
+async function requestJson<T>(path: string, options: RequestInit = {}): Promise<T> {
+  // All output-layer frontend calls go through one JSON helper so auth and error handling stay consistent.
+  const { headers, ...rest } = options;
+  try {
+    const response = await fetch(`${API_BASE}${path}`, {
+      ...rest,
+      headers: buildHeaders(headers || {})
+    });
+    if (!response.ok) {
+      const detail = await response.text();
+      const suffix = detail ? ` ${detail.slice(0, 180)}` : "";
+      throw new ApiRequestError(
+        path,
+        `Request failed with status ${response.status}.${suffix}`.trim(),
+        "http",
+        response.status,
+      );
+    }
+    return response.json();
+  } catch (error) {
+    if (error instanceof ApiRequestError) {
+      throw error;
+    }
+    const message =
+      error instanceof Error && error.message
+        ? `Unable to reach ${path}. ${error.message}`
+        : `Unable to reach ${path}.`;
+    throw new ApiRequestError(path, message, "network");
+  }
+}
+
+export function formatApiError(error: unknown, fallback = "The backend service is unavailable.") {
+  if (error instanceof ApiRequestError) {
+    if (error.kind === "network") {
+      return `${fallback} Check that the Output API is running.`;
+    }
+    if (error.status) {
+      return `${fallback} Request returned status ${error.status}.`;
+    }
+    return error.message;
+  }
+  if (error instanceof Error && error.message) {
+    return error.message;
+  }
+  return fallback;
+}
+
+export function getRisks() {
+  return requestJson<RiskPayload>("/api/risks");
+}
+
+export function getTasks() {
+  return requestJson<TaskPayload>("/api/tasks");
+}
+
+export function getBriefings() {
+  return requestJson<BriefingPayload>("/api/briefings");
+}
+
+export function getDrafts() {
+  return requestJson<DraftPayload>("/api/email-drafts");
+}
+
+export function getNotifications() {
+  return requestJson<NotificationPayload>("/api/notifications");
+}
+
+export function searchKnowledge(query: string) {
+  return requestJson<any>(`/api/search?q=${encodeURIComponent(query)}`);
+}
+
+export function askKnowledge(question: string) {
+  // Knowledge Q&A is the primary search experience; structured search is only a fallback.
+  return requestJson<KnowledgeAnswerPayload>("/api/ask", {
+    method: "POST",
+    body: JSON.stringify({ question })
+  });
+}
+
+export function approveDraft(draftId: string) {
+  return requestJson<any>("/api/email-drafts/approve", {
+    method: "POST",
+    body: JSON.stringify({ draft_id: draftId })
+  });
+}
+
+export function sendDraft(draftId: string) {
+  return requestJson<any>("/api/email-drafts/send", {
+    method: "POST",
+    body: JSON.stringify({ draft_id: draftId })
+  });
+}
+
+export function retryDraft(draftId: string) {
+  return requestJson<any>("/api/email-drafts/retry", {
+    method: "POST",
+    body: JSON.stringify({ draft_id: draftId })
+  });
+}
+
+export function saveFeedback(payload: Record<string, any>) {
+  return requestJson<any>("/api/feedback", {
+    method: "POST",
+    body: JSON.stringify(payload)
+  });
+}
+
+export function getFeedback() {
+  return requestJson<any>("/api/feedback");
+}
+
+export function login(userId: string, password: string, email?: string) {
+  return requestJson<AuthPayload>("/api/auth/login", {
+    method: "POST",
+    body: JSON.stringify({ user_id: userId, password, email })
+  });
+}
+
+export function getCurrentUser() {
+  return requestJson<{ user: Record<string, any> }>("/api/auth/me");
+}
+
+export function getPreferences() {
+  return requestJson<PreferencePayload>("/api/preferences");
+}
+
+export function getOutputHealth() {
+  return requestJson<HealthPayload>("/health");
+}
+
+export function savePreferences(preference: Record<string, any>) {
+  return requestJson<PreferencePayload>("/api/preferences", {
+    method: "POST",
+    body: JSON.stringify(preference)
+  });
+}
+
+export function persistAuthToken(token: string) {
+  if (typeof window !== "undefined") {
+    window.localStorage.setItem(TOKEN_STORAGE_KEY, token);
+  }
+}
+
+export function clearAuthToken() {
+  if (typeof window !== "undefined") {
+    window.localStorage.removeItem(TOKEN_STORAGE_KEY);
+  }
+}
+
+export function hasStoredAuthToken() {
+  return Boolean(getStoredToken());
+}

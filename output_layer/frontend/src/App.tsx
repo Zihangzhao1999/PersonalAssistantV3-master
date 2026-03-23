@@ -1,0 +1,72 @@
+// Main SPA shell that routes between dashboard pages and refreshes data from websocket events.
+
+import React, { useEffect, useState } from "react";
+import Dashboard from "./pages/Dashboard";
+import Risks from "./pages/Risks";
+import Tasks from "./pages/Tasks";
+import Briefings from "./pages/Briefings";
+import Search from "./pages/Search";
+import Settings from "./pages/Settings";
+import AppLayout from "./components/Layout";
+import { buildWebSocketUrl } from "./services/websocket";
+import { useOutputApiHealth } from "./hooks/useOutputApiHealth";
+import { useWebSocket } from "./hooks/useWebSocket";
+
+const DEFAULT_PAGE = "dashboard";
+
+function currentPageFromHash() {
+  // The app uses hash routing so the static and dev-server deployments share one simple router.
+  const raw = window.location.hash.replace(/^#\/?/, "");
+  return raw || DEFAULT_PAGE;
+}
+
+export default function App() {
+  const [page, setPage] = useState(currentPageFromHash());
+  const { connected, latestMessage } = useWebSocket(buildWebSocketUrl());
+  const { healthy: apiHealthy, error: apiError } = useOutputApiHealth();
+  const [refreshToken, setRefreshToken] = useState(0);
+
+  useEffect(() => {
+    const onHashChange = () => setPage(currentPageFromHash());
+    window.addEventListener("hashchange", onHashChange);
+    return () => window.removeEventListener("hashchange", onHashChange);
+  }, []);
+
+  useEffect(() => {
+    // Any websocket payload is treated as a cache-bust signal for page-level data fetches.
+    if (latestMessage) {
+      setRefreshToken((value) => value + 1);
+    }
+  }, [latestMessage]);
+
+  const goTo = (nextPage: string) => {
+    window.location.hash = nextPage;
+    setPage(nextPage);
+  };
+
+  let content = <Dashboard refreshToken={refreshToken} />;
+  if (page === "risks") {
+    content = <Risks refreshToken={refreshToken} />;
+  } else if (page === "tasks") {
+    content = <Tasks refreshToken={refreshToken} />;
+  } else if (page === "briefings") {
+    content = <Briefings refreshToken={refreshToken} />;
+  } else if (page === "search") {
+    content = <Search refreshToken={refreshToken} />;
+  } else if (page === "settings") {
+    content = <Settings refreshToken={refreshToken} websocketConnected={connected} />;
+  }
+
+  return (
+    <AppLayout
+      currentPage={page}
+      onNavigate={goTo}
+      outputApiHealthy={apiHealthy}
+      outputApiError={apiError}
+      websocketConnected={connected}
+      latestChannel={latestMessage?.channel}
+    >
+      {content}
+    </AppLayout>
+  );
+}

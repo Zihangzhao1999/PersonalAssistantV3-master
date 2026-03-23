@@ -1,0 +1,56 @@
+version: "3.8"
+services:
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    command: redis-server --appendonly yes
+
+  memory-writer:
+    build:
+      context: ..
+      dockerfile: memory_layer/Dockerfile
+    depends_on:
+      - redis
+    environment:
+      - INPUT_REDIS_URL=redis://redis:6379
+      - REDIS_URL=redis://redis:6379
+      - INPUT_REDIS_STREAM=stream:perceived_objects
+      - INPUT_CONSUMER_GROUP=memory_layer
+      - INPUT_CONSUMER_NAME=writer_1
+      - VECTOR_STORE_PATH=data/chromadb
+      - GRAPH_STORE_PATH=data/graph.json
+      - DOCUMENT_STORE_PATH=data/memory.db
+      - API_HOST=0.0.0.0
+      - API_PORT=8000
+    volumes:
+      - ./data:/app/data
+    command: python -m memory_layer.main_writer
+
+  memory-api:
+    build:
+      context: ..
+      dockerfile: memory_layer/Dockerfile
+    depends_on:
+      - redis
+    ports:
+      - "8000:8000"
+    environment:
+      - INPUT_REDIS_URL=redis://redis:6379
+      - REDIS_URL=redis://redis:6379
+      - INPUT_REDIS_STREAM=stream:perceived_objects
+      - INPUT_CONSUMER_GROUP=memory_layer
+      - INPUT_CONSUMER_NAME=writer_1
+      - VECTOR_STORE_PATH=data/chromadb
+      - GRAPH_STORE_PATH=data/graph.json
+      - DOCUMENT_STORE_PATH=data/memory.db
+      - API_HOST=0.0.0.0
+      - API_PORT=8000
+    volumes:
+      - ./data:/app/data
+    command: python -m memory_layer.main_api
+
+volumes:
+  redis_data:

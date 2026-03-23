@@ -1,0 +1,7 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Briefings</title></head>
+<body><h1>Strategic Briefings</h1><pre id="app">Loading...</pre><script>
+async function load(){const data=await fetch('/api/briefings').then(r=>r.json());document.getElementById('app').textContent=JSON.stringify(data,null,2);}
+load();setInterval(load,3000);
+</script></body></html>
+

@@ -1,0 +1,375 @@
+"""Persistent output store for web views, notifications, drafts, and user preferences."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from common.bus import get_bus
+from common.config import load_output_layer_settings
+from common.constants import CHANNEL_MEMORY_FEEDBACK, DATA_DIR
+from common.utils import read_json_file, stable_event_id, utc_now, write_json_file
+from output_layer.backend.api.auth import generate_password_salt, hash_password
+from output_layer.backend.distributors.email_sender import EmailSender
+from output_layer.backend.distributors.mobile_sender import MobileSender
+from output_layer.backend.distributors.slack_sender import SlackSender
+from output_layer.backend.distributors.teams_sender import TeamsSender
+from output_layer.backend.feedback.storage import FeedbackStorage
+from output_layer.backend.formatters.email_formatter import EmailFormatter
+from output_layer.backend.formatters.mobile_formatter import MobileFormatter
+from output_layer.backend.formatters.slack_formatter import SlackFormatter
+from output_layer.backend.formatters.web_formatter import WebFormatter
+from output_layer.backend.models.notification import NotificationRecord
+from output_layer.backend.models.user import UserPreference
+from output_layer.backend.persistence import OutputPersistence
+
+
+class OutputStore:
+    """Persist output artifacts and drive automatic multi-channel distribution."""
+    def __init__(self, base_dir: Path | None = None):
+        settings = load_output_layer_settings()
+        self.settings = settings
+        self.base_dir = base_dir or (DATA_DIR / "output")
+        self.base_dir.mkdir(parents=True, exist_ok=True)
+        database_path = self.base_dir.parent / "output_layer.db" if base_dir is not None else Path(settings.database_path)
+        self.persistence = OutputPersistence(database_path)
+        self.email_sender = EmailSender()
+        self.mobile_sender = MobileSender()
+        self.slack_sender = SlackSender()
+        self.teams_sender = TeamsSender()
+        self.feedback_storage = FeedbackStorage(path=self.base_dir.parent / "output_feedback.json")
+        self.notification_path = Path(settings.notification_store_path)
+        self.web_formatter = WebFormatter()
+        self.email_formatter = EmailFormatter()
+        self.slack_formatter = SlackFormatter()
+        self.mobile_formatter = MobileFormatter()
+        self.bus = get_bus()
+        self.paths = {
+            "risks": self.base_dir / "risks.json",
+            "tasks": self.base_dir / "tasks.json",
+            "briefings": self.base_dir / "briefings.json",
+            "drafts": self.base_dir / "drafts.json",
+        }
+        self._ensure_default_delivery_profile()
+
+    def _load(self, key: str, default):
+        return read_json_file(self.paths[key], default)
+
+    def _save(self, key: str, payload) -> None:
+        write_json_file(self.paths[key], payload)
+
+    def _record_notification(self, channel: str, status: str, payload: dict, metadata: dict | None = None) -> dict:
+        """Persist one normalized delivery or review event into the notification log."""
+        entry = NotificationRecord(
+            notification_id=stable_event_id("ntf", f"{channel}:{status}:{payload.get('draft_id') or payload.get('user_id') or utc_now().isoformat()}"),
+            channel=channel,
+            status=status,
+            payload=payload,
+            metadata=metadata or {},
+            recorded_at=utc_now().isoformat(),
+        )
+        self.persistence.save_notification(entry)
+        return entry.to_dict()
+
+    def _draft_notification_payload(self, draft: dict) -> dict:
+        return {
+            "draft_id": draft.get("draft_id"),
+            "subject": draft.get("subject", ""),
+            "to": list(draft.get("to", [])),
+            "cc": list(draft.get("cc", [])),
+        }
+
+    def _delivery_notification_metadata(self, draft: dict, *, action: str, retry: bool = False) -> dict:
+        return {
+            "action": action,
+            "retry": retry,
+            "retry_count": draft.get("retry_count", 0),
+            "delivery_mode": draft.get("delivery_mode"),
+            "attempted_at": draft.get("attempted_at"),
+            "delivered_at": draft.get("delivered_at"),
+            "error": draft.get("last_error"),
+            "recipient_summary": draft.get("recipient_summary"),
+            "channel": draft.get("channel", "email"),
+        }
+
+    def _deliver_draft(self, draft: dict, *, action: str, retry: bool = False) -> dict:
+        """Send a reviewed draft through email delivery and record the delivery result."""
+        delivered = self.email_sender.deliver(draft)
+        if delivered.get("status") == "send_failed" or delivered.get("last_error"):
+            delivered["status"] = "send_failed"
+            self._record_notification(
+                "email",
+                "failed",
+                self._draft_notification_payload(delivered),
+                self._delivery_notification_metadata(delivered, action=action, retry=retry),
+            )
+        else:
+            delivered["status"] = "sent"
+            delivered["sent_at"] = delivered.get("delivered_at") or utc_now().isoformat()
+            self._record_notification(
+                "email",
+                "sent",
+                self._draft_notification_payload(delivered),
+                self._delivery_notification_metadata(delivered, action=action, retry=retry),
+            )
+        delivered["delivery_mode"] = delivered.get("delivery_mode", "simulated_send")
+        return delivered
+
+    def _eligible_users(self, output_type: str) -> list[UserPreference]:
+        """Return users whose saved preferences subscribe them to a given output type."""
+        users = self.persistence.list_user_preferences()
+        if output_type == "risks":
+            return [user for user in users if user.receive_risks]
+        if output_type == "tasks":
+            return [user for user in users if user.receive_tasks]
+        if output_type == "briefings":
+            return [user for user in users if user.receive_briefings]
+        return users
+
+    def _default_delivery_channels(self) -> list[str]:
+        """Resolve the system profile channels for headless or Docker deployments."""
+        configured = [channel for channel in self.settings.default_delivery_channels if channel]
+        if not configured:
+            if self.settings.default_notification_email:
+                configured.append("email")
+            if self.settings.slack_webhook_url:
+                configured.append("slack")
+            if self.settings.teams_webhook_url:
+                configured.append("teams")
+        channels = list(dict.fromkeys(["web", *configured]))
+        return [channel for channel in channels if channel in {"web", "email", "slack", "teams", "mobile"}] or ["web"]
+
+    def _ensure_default_delivery_profile(self) -> None:
+        """Seed a system delivery profile when deployment-level channels are configured."""
+        channels = self._default_delivery_channels()
+        has_delivery_target = bool(
+            self.settings.default_notification_email
+            or self.settings.slack_webhook_url
+            or self.settings.teams_webhook_url
+            or any(channel != "web" for channel in channels)
+        )
+        if not has_delivery_target:
+            return
+        preference = UserPreference(
+            user_id="system",
+            email=self.settings.default_notification_email,
+            channels=channels,
+            receive_risks=True,
+            receive_tasks=True,
+            receive_briefings=True,
+            slack_webhook_url=self.settings.slack_webhook_url,
+            teams_webhook_url=self.settings.teams_webhook_url,
+        )
+        existing = self.persistence.get_user_record("system")
+        password_salt = existing.get("password_salt") if existing else generate_password_salt("system")
+        password_hash = existing.get("password_hash") if existing else hash_password("system-profile", password_salt)
+        self.persistence.upsert_user(
+            preference,
+            password_hash=password_hash,
+            password_salt=password_salt,
+        )
+
+    def _record_delivery_result(self, user: UserPreference, output_type: str, result: dict, payload: dict) -> None:
+        """Persist the outcome of one automatic channel delivery attempt."""
+        self._record_notification(
+            result.get("channel", output_type),
+            result.get("status", "unknown"),
+            payload,
+            {
+                **result.get("metadata", {}),
+                "user_id": user.user_id,
+                "output_type": output_type,
+                "recipient_summary": result.get("recipient_summary"),
+                "delivery_mode": result.get("delivery_mode"),
+                "error": result.get("error"),
+                "attempted_at": result.get("attempted_at"),
+                "delivered_at": result.get("delivered_at"),
+                "auto_dispatched": True,
+            },
+        )
+
+    def _auto_distribute(self, output_type: str, payload: dict) -> None:
+        """Fan out one reasoning output through the user-configured delivery channels."""
+        formatted_web = self.web_formatter.format(output_type, payload)
+        for user in self._eligible_users(output_type):
+            channels = list(dict.fromkeys(user.channels or ["web"]))
+            for channel in channels:
+                # Web is treated as the baseline channel so users still see outputs in
+                # the UI even when no external notification destination is configured.
+                if channel == "web":
+                    self._record_notification("web", "available", formatted_web, {"user_id": user.user_id, "output_type": output_type})
+                    continue
+                if channel == "email":
+                    draft = self.email_formatter.format_notification(output_type, payload, user.email or "")
+                    result = self.email_sender.deliver(draft)
+                    self._record_delivery_result(user, output_type, result, draft)
+                    continue
+                if channel == "slack":
+                    formatted = self.slack_formatter.format(output_type, payload)
+                    result = self.slack_sender.send(formatted, webhook_url=user.slack_webhook_url)
+                    self._record_delivery_result(user, output_type, result, formatted)
+                    continue
+                if channel == "teams":
+                    formatted = self.slack_formatter.format(output_type, payload)
+                    result = self.teams_sender.send(formatted, webhook_url=user.teams_webhook_url)
+                    self._record_delivery_result(user, output_type, result, formatted)
+                    continue
+                if channel == "mobile":
+                    formatted = self.mobile_formatter.format(output_type, payload)
+                    result = self.mobile_sender.send(formatted, endpoint=user.mobile_endpoint)
+                    self._record_delivery_result(user, output_type, result, formatted)
+
+    def save_risks(self, payload: dict) -> None:
+        """Persist the latest risk radar payload and trigger automatic distribution."""
+        self._save("risks", payload)
+        self._auto_distribute("risks", payload)
+
+    def save_tasks(self, payload: dict) -> None:
+        """Persist task signals with a stable reminder summary and trigger distribution."""
+        default = {"tasks": [], "reminder_summary": {"overdue": 0, "due_soon": 0, "high_priority": 0, "none": 0, "requires_attention": 0}}
+        merged = default | payload
+        self._save("tasks", merged)
+        self._auto_distribute("tasks", merged)
+
+    def save_briefing(self, payload: dict) -> None:
+        """Append a new strategic briefing and distribute it through subscribed channels."""
+        existing = self._load("briefings", {"briefings": []})
+        briefing_payload = payload.get("briefing", payload)
+        existing["briefings"] = [briefing_payload] + existing.get("briefings", [])
+        self._save("briefings", existing)
+        self._auto_distribute("briefings", {"briefing": briefing_payload})
+
+    def save_drafts(self, payload: dict) -> None:
+        """Merge newly generated drafts without discarding existing review state."""
+        existing = self._load("drafts", {"drafts": []})
+        merged = {draft["draft_id"]: draft for draft in existing.get("drafts", []) if draft.get("draft_id")}
+        for incoming in payload.get("drafts", []):
+            draft_id = incoming.get("draft_id")
+            if not draft_id:
+                continue
+            preserved = merged.get(draft_id, {})
+            # Fresh reasoning output should not reset an operator's approval or send state.
+            if preserved.get("status") in {"approved", "sent", "send_failed"} and incoming.get("status", "pending_review") == "pending_review":
+                incoming = incoming | {
+                    "status": preserved.get("status"),
+                    "approved_at": preserved.get("approved_at"),
+                    "sent_at": preserved.get("sent_at"),
+                    "delivery_mode": preserved.get("delivery_mode", incoming.get("delivery_mode", "manual_review")),
+                    "last_error": preserved.get("last_error"),
+                    "attempted_at": preserved.get("attempted_at"),
+                    "delivered_at": preserved.get("delivered_at"),
+                    "recipient_summary": preserved.get("recipient_summary"),
+                    "retry_count": preserved.get("retry_count", 0),
+                    "last_delivery": preserved.get("last_delivery"),
+                }
+            merged[draft_id] = incoming
+        existing["drafts"] = list(merged.values())
+        self._save("drafts", existing)
+
+    def update_draft_status(self, draft_id: str, action: str) -> dict:
+        """Apply one review or delivery action to a stored email draft."""
+        payload = self._load("drafts", {"drafts": []})
+        drafts = payload.get("drafts", [])
+        for index, draft in enumerate(drafts):
+            if draft.get("draft_id") != draft_id:
+                continue
+            if action == "approve":
+                draft["status"] = "approved"
+                draft["approved_at"] = utc_now().isoformat()
+                draft["last_error"] = None
+                self._record_notification("email_review", "approved", {"draft_id": draft_id})
+            elif action == "send":
+                if draft.get("requires_review", True) and draft.get("status") not in {"approved", "sent"}:
+                    raise ValueError("Draft must be approved before sending.")
+                draft = self._deliver_draft(draft, action="send")
+            elif action == "retry":
+                if draft.get("status") != "send_failed":
+                    raise ValueError("Only failed drafts can be retried.")
+                draft["retry_count"] = draft.get("retry_count", 0) + 1
+                draft = self._deliver_draft(draft, action="retry", retry=True)
+            else:
+                raise ValueError(f"Unsupported draft action: {action}")
+            drafts[index] = draft
+            self._save("drafts", payload)
+            return draft
+        raise KeyError(f"Draft not found: {draft_id}")
+
+    def get_risks(self) -> dict:
+        return self._load("risks", {"total_risks": 0, "risks": [], "heatmap_rows": []})
+
+    def get_tasks(self) -> dict:
+        return self._load("tasks", {"tasks": [], "reminder_summary": {"overdue": 0, "due_soon": 0, "high_priority": 0, "none": 0, "requires_attention": 0}})
+
+    def get_briefings(self) -> dict:
+        return self._load("briefings", {"briefings": []})
+
+    def get_drafts(self) -> dict:
+        return self._load("drafts", {"drafts": []})
+
+    def save_feedback(self, payload: dict) -> dict:
+        """Persist feedback locally and publish it for downstream learning consumers."""
+        entry = self.feedback_storage.save(payload)
+        self.bus.publish(CHANNEL_MEMORY_FEEDBACK, {"feedback": entry})
+        return entry
+
+    def get_feedback(self) -> dict:
+        return {"feedback": self.feedback_storage.all()}
+
+    def get_notifications(self) -> dict:
+        """Return notifications in stable chronological order for API consumers."""
+        return {"notifications": self.persistence.list_notifications()}
+
+    def send_webhook_notification(self, channel: str, payload: dict, *, webhook_url: str | None = None) -> dict:
+        if channel == "slack":
+            result = self.slack_sender.send(payload, webhook_url=webhook_url)
+        elif channel == "teams":
+            result = self.teams_sender.send(payload, webhook_url=webhook_url)
+        elif channel == "mobile":
+            result = self.mobile_sender.send(payload, endpoint=webhook_url)
+        else:
+            raise ValueError(f"Unsupported channel: {channel}")
+        self._record_notification(channel, result.get("status", "unknown"), payload, result)
+        return result
+
+    def login_user(self, user_id: str, password: str, email: str | None = None) -> UserPreference:
+        """Authenticate or bootstrap a lightweight local user account."""
+        existing = self.persistence.get_user_record(user_id)
+        if existing is None:
+            salt = generate_password_salt(user_id)
+            password_hash = hash_password(password, salt)
+            preference = UserPreference(user_id=user_id, email=email, channels=["web"], receive_risks=True, receive_tasks=True, receive_briefings=True)
+            return self.persistence.upsert_user(preference, password_hash=password_hash, password_salt=salt)
+        expected_hash = hash_password(password, existing["password_salt"])
+        if expected_hash != existing["password_hash"]:
+            raise ValueError("Invalid credentials.")
+        if email and email != existing.get("email"):
+            return self.persistence.update_user_preference(user_id, {"email": email})
+        preference = self.persistence.get_user_preference(user_id)
+        if preference is None:
+            raise ValueError("User profile is unavailable.")
+        return preference
+
+    def get_user_preference(self, user_id: str) -> dict:
+        """Return one persisted user preference payload in API-friendly form."""
+        preference = self.persistence.get_user_preference(user_id)
+        if preference is None:
+            raise KeyError(f"user not found: {user_id}")
+        return preference.to_dict()
+
+    def update_user_preference(self, user_id: str, payload: dict) -> dict:
+        """Persist a user's delivery preferences in SQLite-backed storage."""
+        normalized = {
+            "email": payload.get("email"),
+            "channels": payload.get("channels", ["web"]),
+            "receive_risks": bool(payload.get("receive_risks", True)),
+            "receive_tasks": bool(payload.get("receive_tasks", True)),
+            "receive_briefings": bool(payload.get("receive_briefings", True)),
+            "slack_webhook_url": payload.get("slack_webhook_url"),
+            "teams_webhook_url": payload.get("teams_webhook_url"),
+            "mobile_endpoint": payload.get("mobile_endpoint"),
+        }
+        normalized["channels"] = [channel for channel in normalized["channels"] if channel] or ["web"]
+        if "web" not in normalized["channels"]:
+            # Web remains the guaranteed baseline delivery channel for the UI.
+            normalized["channels"].insert(0, "web")
+        preference = self.persistence.update_user_preference(user_id, normalized)
+        return preference.to_dict()

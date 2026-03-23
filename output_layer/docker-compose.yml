@@ -1,0 +1,64 @@
+version: "3.8"
+
+services:
+  output-backend:
+    build:
+      context: ..
+      dockerfile: output_layer/backend/Dockerfile
+    depends_on:
+      - redis
+    ports:
+      - "8002:8002"
+    environment:
+      - REDIS_URL=redis://redis:6379
+      - API_HOST=0.0.0.0
+      - API_PORT=8002
+      - WEBSOCKET_PATH=/ws
+      - FRONTEND_ORIGIN=http://127.0.0.1:3000
+      - MEMORY_API_URL=http://host.docker.internal:8000
+      - MEMORY_API_TIMEOUT_SECONDS=15
+      - REASONING_API_URL=http://host.docker.internal:8001
+      - REASONING_API_TIMEOUT_SECONDS=15
+      - OUTPUT_DATABASE_PATH=/app/data/output_layer.db
+      - FEEDBACK_STORE_PATH=/app/data/output_feedback.json
+      - NOTIFICATION_STORE_PATH=/app/data/output_notifications.json
+      - OUTPUT_AUTH_REQUIRED=false
+      - EMAIL_DELIVERY_MODE=simulated_send
+      - DEFAULT_NOTIFICATION_EMAIL=alerts@example.com
+      - DEFAULT_DELIVERY_CHANNELS=web,email,slack
+      - SLACK_WEBHOOK_URL=http://webhook-mock:8080/slack
+    volumes:
+      - ./data:/app/data
+
+  output-frontend:
+    build:
+      context: ..
+      dockerfile: output_layer/frontend/Dockerfile
+      args:
+        VITE_API_BASE_URL: http://127.0.0.1:8002
+        VITE_WS_URL: ws://127.0.0.1:8002/ws
+    ports:
+      - "3000:80"
+    depends_on:
+      - output-backend
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+
+  webhook-mock:
+    image: python:3.11-alpine
+    profiles: ["smoke"]
+    command: >-
+      python -c "from http.server import BaseHTTPRequestHandler, HTTPServer;
+      class Handler(BaseHTTPRequestHandler):
+          def do_POST(self):
+              length = int(self.headers.get('Content-Length', '0'));
+              self.rfile.read(length);
+              self.send_response(200);
+              self.end_headers();
+              self.wfile.write(b'ok');
+          def log_message(self, format, *args):
+              return;
+      HTTPServer(('0.0.0.0', 8080), Handler).serve_forever()"

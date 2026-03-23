@@ -1,0 +1,67 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "Gmail Live Smoke",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}/input_layer/scripts/gmail_live_smoke.py",
+            "cwd": "${workspaceFolder}",
+            "console": "integratedTerminal",
+            "justMyCode": true,
+            "env": {
+                "PYTHONUTF8": "1",
+                "GMAIL_QUERY": "in:inbox",
+                "GMAIL_MAX_RESULTS": "20"
+            }
+        },
+        {
+            "name": "Run MVP Pipeline",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}/run_mvp.py",
+            "cwd": "${workspaceFolder}",
+            "console": "integratedTerminal",
+            "justMyCode": true,
+            "env": {
+                "PYTHONUTF8": "1"
+            }
+        },
+        {
+            "name": "Input Layer Once",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}/input_layer/main.py",
+            "args": [
+                "--oneshot"
+            ],
+            "cwd": "${workspaceFolder}",
+            "console": "integratedTerminal",
+            "justMyCode": true,
+            "env": {
+                "PYTHONUTF8": "1",
+                "REDIS_URL": "redis://127.0.0.1:6379/15",
+                "PREFER_REDIS": "true"
+            }
+        },
+        {
+            "name": "Perception Layer Once",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}/perception_layer/main.py",
+            "args": [
+                "--oneshot"
+            ],
+            "cwd": "${workspaceFolder}",
+            "console": "integratedTerminal",
+            "justMyCode": true,
+            "env": {
+                "PYTHONUTF8": "1",
+                "REDIS_URL": "redis://127.0.0.1:6379/15",
+                "PREFER_REDIS": "true",
+                "INPUT_REDIS_URL": "redis://127.0.0.1:6379/15",
+                "OUTPUT_REDIS_URL": "redis://127.0.0.1:6379/15"
+            }
+        }
+    ]
+}

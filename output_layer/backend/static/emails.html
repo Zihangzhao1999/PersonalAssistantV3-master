@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Email Drafts</title>
+  <style>
+    body { font-family: Georgia, serif; margin: 32px; background: #f5f2eb; color: #1e2a33; }
+    .draft { background: #fff; padding: 18px; border-radius: 12px; box-shadow: 0 8px 24px rgba(0,0,0,0.08); margin-bottom: 18px; }
+    button { margin-right: 8px; padding: 8px 14px; border: none; border-radius: 8px; background: #8b2f12; color: #fff; cursor: pointer; }
+    button.secondary { background: #5f6b75; }
+    .status { font-weight: bold; }
+  </style>
+</head>
+<body>
+  <h1>Email Drafts</h1>
+  <div id="app">Loading...</div>
+  <script>
+    async function action(path, draftId){
+      await fetch(path, {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({draft_id: draftId})
+      });
+      await load();
+    }
+    function renderDrafts(drafts){
+      if(!drafts.length){ return '<div class="draft">No drafts available.</div>'; }
+      return drafts.map(draft => `<div class="draft">
+        <div><strong>${draft.subject}</strong></div>
+        <div>To: ${(draft.to || []).join(', ')}</div>
+        <div class="status">Status: ${draft.status || 'pending_review'}</div>
+        <pre>${draft.body}</pre>
+        <div>
+          <button class="secondary" onclick="action('/api/email-drafts/approve', '${draft.draft_id}')">Approve</button>
+          <button onclick="action('/api/email-drafts/send', '${draft.draft_id}')">Send</button>
+        </div>
+      </div>`).join('');
+    }
+    async function load(){
+      const data = await fetch('/api/email-drafts').then(r => r.json());
+      document.getElementById('app').innerHTML = renderDrafts(data.drafts || []);
+    }
+    load();
+    setInterval(load, 5000);
+  </script>
+</body>
+</html>

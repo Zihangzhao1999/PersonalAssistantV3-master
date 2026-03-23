@@ -1,0 +1,138 @@
+# GitHub to macOS Migration
+
+This project is designed to be moved to macOS by pushing the code to a private
+GitHub repository and cloning it on the Mac.
+
+## What to upload
+
+Upload source code, scripts, docs, and dependency manifests.
+
+Do not upload:
+
+- `secrets/agent-analysis.env`
+- `secrets/gmail/credentials.json`
+- `secrets/gmail/token.json`
+- anything under `data/`
+- `output_layer/frontend/node_modules/`
+- `output_layer/frontend/dist/`
+- `.venv/`
+
+Before the first push, run `git status` and confirm that local secrets and
+runtime data are not staged.
+
+## Push to a private GitHub repository
+
+If this folder is not already a git repository:
+
+```powershell
+git init
+git remote add origin <your-private-github-repo-url>
+git add .
+git commit -m "Initial import for macOS migration"
+git branch -M main
+git push -u origin main
+```
+
+If the repository already exists locally, inspect `git status` and push the
+current branch after confirming the ignored files are excluded.
+
+## Clone on the Mac
+
+Use `git clone`, not a GitHub ZIP download:
+
+```bash
+git clone <your-private-github-repo-url>
+cd agent-analysis
+```
+
+`git clone` keeps history, makes future updates easy, and works better across
+multiple computers.
+
+## Prepare the macOS environment
+
+Install the shared runtime dependencies:
+
+```bash
+brew install redis node python@3.11
+```
+
+Create a local Python environment:
+
+```bash
+python3.11 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+```
+
+Install the frontend dependencies:
+
+```bash
+cd output_layer/frontend
+npm install
+cd ../..
+```
+
+## Copy secrets separately
+
+Do not put secrets in GitHub. Copy them to the Mac separately and keep them in
+the repo-local `secrets/` directory:
+
+```text
+secrets/agent-analysis.env
+secrets/gmail/credentials.json
+secrets/gmail/token.json
+```
+
+Safe transfer options include AirDrop, `scp`, an encrypted drive, or a private
+password manager attachment.
+
+If Gmail or Google Drive OAuth stops working on the Mac, regenerate the shared
+token on the Mac after the move.
+
+## Fix shell script permissions
+
+When the repository originates on Windows, the shell wrappers may need execute
+permissions on macOS:
+
+```bash
+chmod +x ./scripts/start_full_stack.sh ./scripts/stop_full_stack.sh ./scripts/restart_full_stack.sh ./scripts/status_full_stack.sh
+```
+
+## Run on macOS
+
+Start the full stack:
+
+```bash
+./scripts/start_full_stack.sh
+```
+
+Stop, restart, and inspect status:
+
+```bash
+./scripts/stop_full_stack.sh
+./scripts/restart_full_stack.sh
+./scripts/status_full_stack.sh
+```
+
+All of these wrappers delegate to the same Python entrypoint:
+
+```text
+python scripts/formal_stack.py start|stop|restart|status
+```
+
+## Verify the stack
+
+After startup, verify:
+
+- `http://127.0.0.1:8000/health`
+- `http://127.0.0.1:8001/health`
+- `http://127.0.0.1:8002/health`
+- `http://127.0.0.1:3000`
+
+Also check:
+
+- `data/logs/input_layer.log`
+- `data/formal-runtime/`
+
+The input log should show connector status lines for Gmail, Google Drive,
+Asana, and RSS.

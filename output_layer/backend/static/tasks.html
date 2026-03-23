@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Task Center</title>
+  <style>
+    body { font-family: Georgia, serif; margin: 32px; background: #f5f2eb; color: #1e2a33; }
+    .summary, .task { background: #fff; padding: 18px; border-radius: 12px; box-shadow: 0 8px 24px rgba(0,0,0,0.08); margin-bottom: 18px; }
+    .badges span { display: inline-block; margin-right: 8px; padding: 4px 10px; border-radius: 999px; font-size: 12px; }
+    .overdue { background: #f7d8d4; color: #8b2f12; }
+    .due_soon { background: #f4e7bf; color: #6b5400; }
+    .high_priority { background: #d9e4f7; color: #1f4f82; }
+    .none { background: #e7ecef; color: #44525f; }
+  </style>
+</head>
+<body>
+  <h1>Task Center</h1>
+  <div id="summary" class="summary">Loading...</div>
+  <div id="tasks">Loading...</div>
+  <script>
+    function renderSummary(summary){
+      return `<div class="badges">
+        <span class="overdue">Overdue: ${summary.overdue || 0}</span>
+        <span class="due_soon">Due Soon: ${summary.due_soon || 0}</span>
+        <span class="high_priority">High Priority: ${summary.high_priority || 0}</span>
+        <span class="none">Needs Attention: ${summary.requires_attention || 0}</span>
+      </div>`;
+    }
+    function renderTasks(tasks){
+      if(!tasks.length){ return '<div class="task">No task signals yet.</div>'; }
+      return tasks.map(task => `<div class="task">
+        <div><strong>${task.title}</strong></div>
+        <div>${task.description}</div>
+        <div>Priority: ${task.priority} | Due: ${task.due_date || 'N/A'} | Status: <span class="${task.due_status}">${task.due_status}</span></div>
+        <div>${task.reminder_required ? 'Reminder: ' + task.reminder_reason : 'No reminder needed.'}</div>
+      </div>`).join('');
+    }
+    async function load(){
+      const data = await fetch('/api/tasks').then(r => r.json());
+      document.getElementById('summary').innerHTML = renderSummary(data.reminder_summary || {});
+      document.getElementById('tasks').innerHTML = renderTasks(data.tasks || []);
+    }
+    load();
+    setInterval(load, 3000);
+  </script>
+</body>
+</html>

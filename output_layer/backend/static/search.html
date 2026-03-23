@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Knowledge Search</title></head>
+<body>
+<h1>Enterprise Context Search</h1>
+<input id="q" placeholder="project / customer / risk" />
+<button onclick="load()">Search</button>
+<pre id="app">No query yet.</pre>
+<script>
+async function load(){
+  const q=document.getElementById('q').value;
+  const data=await fetch('/api/search?q='+encodeURIComponent(q)).then(r=>r.json());
+  document.getElementById('app').textContent=JSON.stringify(data,null,2);
+}
+</script>
+</body></html>
+

@@ -1,0 +1,217 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "Stack: Start Formal APIs",
+            "type": "shell",
+            "command": "Set-ExecutionPolicy -Scope Process Bypass -Force; & \"${workspaceFolder}\\scripts\\start_formal_stack.ps1\"",
+            "options": {
+                "cwd": "${workspaceFolder}",
+                "shell": {
+                    "executable": "powershell",
+                    "args": [
+                        "-NoProfile",
+                        "-Command"
+                    ]
+                }
+            },
+            "presentation": {
+                "reveal": "always",
+                "panel": "dedicated",
+                "clear": true
+            },
+            "problemMatcher": []
+        },
+        {
+            "label": "Stack: Stop Formal APIs",
+            "type": "shell",
+            "command": "Set-ExecutionPolicy -Scope Process Bypass -Force; & \"${workspaceFolder}\\scripts\\stop_formal_stack.ps1\"",
+            "options": {
+                "cwd": "${workspaceFolder}",
+                "shell": {
+                    "executable": "powershell",
+                    "args": [
+                        "-NoProfile",
+                        "-Command"
+                    ]
+                }
+            },
+            "presentation": {
+                "reveal": "always",
+                "panel": "dedicated",
+                "clear": true
+            },
+            "problemMatcher": []
+        },
+        {
+            "label": "Workers: Start Memory Writer",
+            "type": "shell",
+            "command": "Set-ExecutionPolicy -Scope Process Bypass -Force; . \"${workspaceFolder}\\scripts\\runtime_helpers.ps1\"; $python = Get-AgentPython -RepoRoot '${workspaceFolder}'; Initialize-AgentRuntimeEnv -RepoRoot '${workspaceFolder}'; $env:INPUT_REDIS_URL=$env:REDIS_URL; & $python -m memory_layer.main_writer",
+            "isBackground": true,
+            "options": {
+                "cwd": "${workspaceFolder}",
+                "shell": {
+                    "executable": "powershell",
+                    "args": [
+                        "-NoProfile",
+                        "-Command"
+                    ]
+                }
+            },
+            "presentation": {
+                "reveal": "always",
+                "panel": "dedicated",
+                "clear": true,
+                "group": "stack-workers"
+            },
+            "problemMatcher": {
+                "pattern": {
+                    "regexp": ".+"
+                },
+                "background": {
+                    "activeOnStart": true,
+                    "beginsPattern": ".+",
+                    "endsPattern": "Memory writer is watching"
+                }
+            }
+        },
+        {
+            "label": "Workers: Start Reasoning Event",
+            "type": "shell",
+            "command": "Set-ExecutionPolicy -Scope Process Bypass -Force; . \"${workspaceFolder}\\scripts\\runtime_helpers.ps1\"; $python = Get-AgentPython -RepoRoot '${workspaceFolder}'; Initialize-AgentRuntimeEnv -RepoRoot '${workspaceFolder}'; $env:MEMORY_API_URL='http://127.0.0.1:8000'; & $python -m reasoning_layer.main_event",
+            "isBackground": true,
+            "options": {
+                "cwd": "${workspaceFolder}",
+                "shell": {
+                    "executable": "powershell",
+                    "args": [
+                        "-NoProfile",
+                        "-Command"
+                    ]
+                }
+            },
+            "presentation": {
+                "reveal": "always",
+                "panel": "dedicated",
+                "clear": true,
+                "group": "stack-workers"
+            },
+            "problemMatcher": {
+                "pattern": {
+                    "regexp": ".+"
+                },
+                "background": {
+                    "activeOnStart": true,
+                    "beginsPattern": ".+",
+                    "endsPattern": "Reasoning event trigger started"
+                }
+            }
+        },
+        {
+            "label": "Frontend: Start Dev Server",
+            "type": "shell",
+            "command": "Set-ExecutionPolicy -Scope Process Bypass -Force; & \"${workspaceFolder}\\scripts\\start_frontend_dev.ps1\"",
+            "isBackground": true,
+            "options": {
+                "cwd": "${workspaceFolder}",
+                "shell": {
+                    "executable": "powershell",
+                    "args": [
+                        "-NoProfile",
+                        "-Command"
+                    ]
+                }
+            },
+            "presentation": {
+                "reveal": "always",
+                "panel": "dedicated",
+                "clear": true,
+                "group": "stack-ui"
+            },
+            "problemMatcher": {
+                "pattern": {
+                    "regexp": ".+"
+                },
+                "background": {
+                    "activeOnStart": true,
+                    "beginsPattern": ".+",
+                    "endsPattern": "http://(?:localhost|127\\.0\\.0\\.1):3000/?"
+                }
+            }
+        },
+        {
+            "label": "Input: Trigger Once",
+            "type": "shell",
+            "command": "Set-ExecutionPolicy -Scope Process Bypass -Force; . \"${workspaceFolder}\\scripts\\runtime_helpers.ps1\"; $python = Get-AgentPython -RepoRoot '${workspaceFolder}'; Initialize-AgentRuntimeEnv -RepoRoot '${workspaceFolder}'; & $python -m input_layer.main --oneshot",
+            "options": {
+                "cwd": "${workspaceFolder}",
+                "shell": {
+                    "executable": "powershell",
+                    "args": [
+                        "-NoProfile",
+                        "-Command"
+                    ]
+                }
+            },
+            "presentation": {
+                "reveal": "always",
+                "panel": "dedicated",
+                "clear": true
+            },
+            "problemMatcher": []
+        },
+        {
+            "label": "Perception: Trigger Once",
+            "type": "shell",
+            "command": "Set-ExecutionPolicy -Scope Process Bypass -Force; . \"${workspaceFolder}\\scripts\\runtime_helpers.ps1\"; $python = Get-AgentPython -RepoRoot '${workspaceFolder}'; Initialize-AgentRuntimeEnv -RepoRoot '${workspaceFolder}'; $env:INPUT_REDIS_URL=$env:REDIS_URL; $env:OUTPUT_REDIS_URL=$env:REDIS_URL; & $python -m perception_layer.main --oneshot",
+            "options": {
+                "cwd": "${workspaceFolder}",
+                "shell": {
+                    "executable": "powershell",
+                    "args": [
+                        "-NoProfile",
+                        "-Command"
+                    ]
+                }
+            },
+            "presentation": {
+                "reveal": "always",
+                "panel": "dedicated",
+                "clear": true
+            },
+            "problemMatcher": []
+        },
+        {
+            "label": "Pipeline: Run MVP Once",
+            "type": "shell",
+            "command": "Set-ExecutionPolicy -Scope Process Bypass -Force; . \"${workspaceFolder}\\scripts\\runtime_helpers.ps1\"; $python = Get-AgentPython -RepoRoot '${workspaceFolder}'; Initialize-AgentRuntimeEnv -RepoRoot '${workspaceFolder}'; & $python '.\\run_mvp.py'",
+            "options": {
+                "cwd": "${workspaceFolder}",
+                "shell": {
+                    "executable": "powershell",
+                    "args": [
+                        "-NoProfile",
+                        "-Command"
+                    ]
+                }
+            },
+            "presentation": {
+                "reveal": "always",
+                "panel": "dedicated",
+                "clear": true
+            },
+            "problemMatcher": []
+        },
+        {
+            "label": "Stack: Start Full VS Code Stack",
+            "dependsOrder": "sequence",
+            "dependsOn": [
+                "Stack: Start Formal APIs",
+                "Workers: Start Memory Writer",
+                "Workers: Start Reasoning Event",
+                "Frontend: Start Dev Server"
+            ],
+            "problemMatcher": []
+        }
+    ]
+}

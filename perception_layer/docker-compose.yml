@@ -1,0 +1,26 @@
+version: "3.8"
+services:
+  perception-layer:
+    build:
+      context: ..
+      dockerfile: perception_layer/Dockerfile
+    environment:
+      - REDIS_URL=redis://redis:6379
+      - INPUT_REDIS_URL=redis://redis:6379
+      - OUTPUT_REDIS_URL=redis://redis:6379
+      - PERCEPTION_AUTO_PREPARE_MODELS=true
+      - PERCEPTION_REQUIRE_FORMAL_MODELS=true
+      - PERCEPTION_STREAM_BLOCK_MS=200
+    depends_on:
+      - redis
+    volumes:
+      - perception-fasttext:/app/perception_layer/data/fasttext
+      - perception-embedding-cache:/app/perception_layer/data/models
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+
+volumes:
+  perception-fasttext:
+  perception-embedding-cache:
