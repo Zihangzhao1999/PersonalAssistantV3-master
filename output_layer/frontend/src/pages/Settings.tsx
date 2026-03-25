@@ -207,22 +207,46 @@ export default function Settings({
 
   return (
     <Space direction="vertical" size="large" style={{ width: "100%" }}>
-      <Card title="Runtime Status">
-        <Space direction="vertical">
-          <Typography.Text>
-            WebSocket status: {websocketConnected ? "connected" : "disconnected"}
-          </Typography.Text>
-          <Typography.Text>Notifications recorded: {notifications.length}</Typography.Text>
-          <Typography.Text>Feedback entries: {feedback.length}</Typography.Text>
-          <Typography.Text>Auth token present: {hasToken ? "yes" : "no"}</Typography.Text>
-          {auxiliaryError ? <Alert type="warning" showIcon message={auxiliaryError} /> : null}
-          {preferenceLoadError ? <Alert type="warning" showIcon message={preferenceLoadError} /> : null}
-        </Space>
+      <Card className="surface-panel" title="Runtime status">
+        <div className="section-copy" style={{ marginBottom: 18 }}>
+          <span className="section-label">Workspace operations</span>
+          <Typography.Title level={2} className="panel-title">
+            Runtime overview
+          </Typography.Title>
+          <Typography.Paragraph className="panel-subtitle">
+            Inspect live connectivity, delivery posture, and analyst feedback activity before changing workspace settings.
+          </Typography.Paragraph>
+        </div>
+        <div className="settings-runtime-grid">
+          <div className="runtime-tile">
+            <span className="metric-label">WebSocket</span>
+            <strong>{websocketConnected ? "Live" : "Offline"}</strong>
+            <span className="metric-helper">{websocketConnected ? "Realtime updates flowing" : "Waiting for connection"}</span>
+          </div>
+          <div className="runtime-tile">
+            <span className="metric-label">Notifications</span>
+            <strong>{notifications.length}</strong>
+            <span className="metric-helper">Recorded delivery events</span>
+          </div>
+          <div className="runtime-tile">
+            <span className="metric-label">Feedback</span>
+            <strong>{feedback.length}</strong>
+            <span className="metric-helper">Analyst learning entries</span>
+          </div>
+          <div className="runtime-tile">
+            <span className="metric-label">Auth token</span>
+            <strong>{hasToken ? "Yes" : "No"}</strong>
+            <span className="metric-helper">{hasToken ? "User-scoped actions unlocked" : "Login required for preference editing"}</span>
+          </div>
+        </div>
+        {auxiliaryError ? <Alert className="soft-alert" type="warning" showIcon message={auxiliaryError} style={{ marginTop: 18 }} /> : null}
+        {preferenceLoadError ? <Alert className="soft-alert" type="warning" showIcon message={preferenceLoadError} style={{ marginTop: 12 }} /> : null}
       </Card>
 
-      <Row gutter={[16, 16]}>
+      <Row gutter={[18, 18]} className="settings-grid">
         <Col xs={24} lg={12}>
           <Card
+            className="surface-panel form-card"
             title="Login"
             extra={
               user ? (
@@ -233,7 +257,7 @@ export default function Settings({
             }
           >
             {authError ? (
-              <Alert type="warning" showIcon message={authError} style={{ marginBottom: 16 }} />
+              <Alert className="soft-alert" type="warning" showIcon message={authError} style={{ marginBottom: 16 }} />
             ) : null}
             {user ? (
               <Space direction="vertical" style={{ width: "100%" }}>
@@ -274,9 +298,10 @@ export default function Settings({
         </Col>
 
         <Col xs={24} lg={12}>
-          <Card title="Delivery Preferences">
+          <Card className="surface-panel form-card" title="Delivery preferences">
             {preferenceLoadError ? (
               <Alert
+                className="soft-alert"
                 type="warning"
                 showIcon
                 message={preferenceLoadError}
@@ -285,6 +310,7 @@ export default function Settings({
             ) : null}
             {!user ? (
               <Alert
+                className="soft-alert"
                 type="info"
                 showIcon
                 message="Log in to edit delivery preferences and user-specific channel configuration."
@@ -293,6 +319,7 @@ export default function Settings({
             ) : null}
             {preferenceSavedMessage ? (
               <Alert
+                className="soft-alert"
                 type={preferenceSavedMessage.includes("Failed") ? "error" : "success"}
                 showIcon
                 message={preferenceSavedMessage}
@@ -343,11 +370,12 @@ export default function Settings({
         </Col>
       </Row>
 
-      <Row gutter={[16, 16]}>
+      <Row gutter={[18, 18]} className="settings-grid">
         <Col xs={24} lg={12}>
-          <Card title="Submit Analyst Feedback">
+          <Card className="surface-panel form-card" title="Submit analyst feedback">
             {feedbackSavedMessage ? (
               <Alert
+                className="soft-alert"
                 type={feedbackSavedMessage.includes("Failed") ? "error" : "success"}
                 showIcon
                 message={feedbackSavedMessage}
@@ -372,9 +400,10 @@ export default function Settings({
         </Col>
 
         <Col xs={24} lg={12}>
-          <Card title="Recent Notifications">
+          <Card className="surface-panel" title="Recent notifications">
             {auxiliaryError ? (
               <Alert
+                className="soft-alert"
                 type="warning"
                 showIcon
                 message={auxiliaryError}
@@ -382,26 +411,19 @@ export default function Settings({
               />
             ) : null}
             <List
+              className="notification-list"
               dataSource={notifications.slice().reverse().slice(0, 10)}
               renderItem={(item) => (
                 <List.Item>
                   <Space direction="vertical" size={2} style={{ width: "100%" }}>
                     <Space wrap>
-                      <Tag>{item.channel}</Tag>
-                      <Tag
-                        color={
-                          item.status === "sent"
-                            ? "green"
-                            : item.status === "failed"
-                              ? "red"
-                              : "blue"
-                        }
-                      >
+                      <Tag className="subtle-tag">{item.channel}</Tag>
+                      <Tag className={`tone-tag tone-tag--${item.status === "sent" ? "sent" : item.status === "failed" ? "failed" : "pending"}`}>
                         {item.status}
                       </Tag>
-                      {item.metadata?.action ? <Tag color="gold">{item.metadata.action}</Tag> : null}
-                      {item.metadata?.retry ? <Tag color="purple">retry</Tag> : null}
-                      {item.metadata?.auto_dispatched ? <Tag color="cyan">auto</Tag> : null}
+                      {item.metadata?.action ? <Tag className="subtle-tag">{item.metadata.action}</Tag> : null}
+                      {item.metadata?.retry ? <Tag className="subtle-tag">retry</Tag> : null}
+                      {item.metadata?.auto_dispatched ? <Tag className="subtle-tag">auto</Tag> : null}
                       <span>{item.recorded_at}</span>
                     </Space>
                     <Typography.Text type="secondary">

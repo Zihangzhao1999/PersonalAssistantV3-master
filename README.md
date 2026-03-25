@@ -140,6 +140,10 @@ macOS:
 ./scripts/start_full_stack.sh
 ```
 
+The macOS shell wrappers prefer the active virtual environment or repo-local
+`.venv` before falling back to conda, so `(.venv) (base)` shells still use the
+project environment by default.
+
 Useful macOS helpers:
 
 - `./scripts/stop_full_stack.sh`
@@ -150,6 +154,12 @@ If the shell wrappers are not executable yet after checkout, run:
 
 ```bash
 chmod +x ./scripts/start_full_stack.sh ./scripts/stop_full_stack.sh ./scripts/restart_full_stack.sh ./scripts/status_full_stack.sh
+```
+
+If you need to force the interpreter explicitly on macOS, use:
+
+```bash
+PYTHON_BIN=./.venv/bin/python ./scripts/start_full_stack.sh
 ```
 
 All of the platform wrappers delegate to the same cross-platform entrypoint:
@@ -173,6 +183,7 @@ Important:
 - Do not upload `secrets/`, `data/`, `.venv/`, `output_layer/frontend/node_modules/`, or `output_layer/frontend/dist/`
 - Prefer `git clone` over GitHub ZIP downloads
 - If shell scripts are not executable on the Mac, run `chmod +x` on the four `scripts/*_full_stack.sh` files
+- The macOS launchers prefer `VIRTUAL_ENV` and repo `.venv` before `CONDA_PREFIX`, so an active conda base shell should not override the project environment
 
 The full migration checklist is documented in:
 

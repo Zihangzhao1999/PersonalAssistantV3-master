@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import locale
 import os
 import re
 import shutil
@@ -30,6 +31,7 @@ if __package__ in {None, ""}:
     bootstrap_spec.loader.exec_module(bootstrap_module)
     bootstrap_module.bootstrap_repo_imports(__file__, __package__)
 
+from common.config import load_memory_layer_settings
 from common.constants import DATA_DIR
 from common.runtime_env import load_standard_env_defaults, repository_root
 
@@ -173,7 +175,7 @@ def command_stop_apis() -> int:
 def command_start_workers() -> int:
     ensure_redis_running()
     start_workers()
-    return 0
+    return print_status(return_exit_code=True)
 
 
 def command_stop_workers() -> int:
@@ -247,11 +249,13 @@ def start_apis() -> None:
 def start_workers() -> None:
     python = discover_python()
     for process in worker_processes(python):
-        if process.command_patterns and any(find_pids_by_patterns(process.command_patterns)):
-            print(f"Skipping {process.display_name}; matching process already running.")
+        existing_pid, detail = resolve_managed_process_pid(process)
+        if existing_pid is not None:
+            print(f"Skipping {process.display_name}; {detail}.")
             continue
         start_process(process, process_env())
         print(f"Started {process.display_name}.")
+    wait_for_workers()
 
 
 def start_frontend() -> None:
@@ -338,26 +342,40 @@ def wait_for_frontend() -> None:
 
 def print_status(return_exit_code: bool = False) -> int:
     python = discover_python()
+    worker_process_list = worker_processes(python)
+    memory_worker_ok, memory_worker_detail, _ = worker_runtime_status(worker_process_list[0])
+    reasoning_worker_ok, reasoning_worker_detail, _ = worker_runtime_status(worker_process_list[1])
     statuses = [
         ("redis", f"tcp:{DEFAULT_REDIS_PORT}", is_port_listening(DEFAULT_REDIS_PORT), redis_process(discover_redis_server())),
         ("memory", "http://127.0.0.1:8000/health", http_is_ok("http://127.0.0.1:8000/health"), api_processes(python)[0]),
         ("reasoning", "http://127.0.0.1:8001/health", http_is_ok("http://127.0.0.1:8001/health"), api_processes(python)[1]),
         ("output", "http://127.0.0.1:8002/health", http_is_ok("http://127.0.0.1:8002/health"), api_processes(python)[2]),
         ("frontend", DEFAULT_FRONTEND_URL, http_is_ok(DEFAULT_FRONTEND_URL), frontend_process()),
-        ("memory-writer", "worker", any(find_pids_by_patterns(("memory_layer.main_writer",))), worker_processes(python)[0]),
-        ("reasoning-event", "worker", any(find_pids_by_patterns(("reasoning_layer.main_event",))), worker_processes(python)[1]),
+        ("memory-writer", "worker", memory_worker_ok, worker_process_list[0], memory_worker_detail),
+        ("reasoning-event", "worker", reasoning_worker_ok, worker_process_list[1], reasoning_worker_detail),
     ]
 
     print(f"Repository root: {REPO_ROOT}")
     print(f"Runtime logs:    {LOG_DIR}")
     all_ok = True
-    for name, target, ok, process in statuses:
+    for entry in statuses:
+        if len(entry) == 4:
+            name, target, ok, process = entry
+            detail = ""
+        else:
+            name, target, ok, process, detail = entry
         state = "ok" if ok else "down"
         print(f"{name:15} {state:4} {target}")
         print(f"  logs: {process.out_log}")
         print(f"        {process.err_log}")
-        if not ok and name in {"memory", "reasoning", "output", "frontend"}:
+        if detail:
+            print(f"  detail: {detail}")
+        if not ok and name in {"memory", "reasoning", "output", "frontend", "memory-writer", "reasoning-event"}:
             all_ok = False
+    for label, stream, group in backlog_targets():
+        lag = redis_stream_group_lag(stream, group)
+        lag_text = "n/a" if lag is None else str(lag)
+        print(f"backlog/{label:8} lag={lag_text:4} {stream} group={group}")
 
     if return_exit_code:
         return 0 if all_ok else 1
@@ -466,10 +484,11 @@ def redis_process(redis_server: str | None) -> ManagedProcess:
 def discover_python() -> str:
     candidates = [
         os.getenv("PYTHON_BIN"),
-        conda_python(),
+        virtualenv_python(),
         str(REPO_ROOT / ".venv" / "Scripts" / "python.exe"),
         str(REPO_ROOT / ".venv" / "bin" / "python"),
         sys.executable,
+        conda_python(),
         shutil.which("python3"),
         shutil.which("python"),
     ]
@@ -477,6 +496,20 @@ def discover_python() -> str:
         if candidate and Path(candidate).exists():
             return str(Path(candidate))
     raise RuntimeError("Unable to find a Python interpreter. Set PYTHON_BIN or activate the correct environment.")
+
+
+def virtualenv_python() -> str | None:
+    virtual_env = os.getenv("VIRTUAL_ENV")
+    if not virtual_env:
+        return None
+    candidates = [
+        Path(virtual_env) / "Scripts" / "python.exe",
+        Path(virtual_env) / "bin" / "python",
+    ]
+    for candidate in candidates:
+        if candidate.exists():
+            return str(candidate)
+    return None
 
 
 def conda_python() -> str | None:
@@ -558,23 +591,14 @@ def start_process(process: ManagedProcess, env: dict[str, str]) -> None:
     finally:
         stdout_handle.close()
         stderr_handle.close()
-    payload = {
-        "pid": popen.pid,
-        "name": process.display_name,
-        "argv": process.argv,
-        "cwd": str(process.cwd),
-        "started_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
-    }
-    metadata_path(process).write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    write_process_metadata(process, popen.pid)
 
 
 def stop_process(process: ManagedProcess) -> None:
     pid = read_pid(process)
     if pid is not None:
         terminate_pid(pid)
-    path = metadata_path(process)
-    if path.exists():
-        path.unlink()
+    clear_process_metadata(process)
 
 
 def read_pid(process: ManagedProcess) -> int | None:
@@ -590,6 +614,196 @@ def read_pid(process: ManagedProcess) -> int | None:
         return pid
     if isinstance(pid, str) and pid.isdigit():
         return int(pid)
+    return None
+
+
+def write_process_metadata(process: ManagedProcess, pid: int) -> None:
+    payload = {
+        "pid": pid,
+        "name": process.display_name,
+        "argv": process.argv,
+        "cwd": str(process.cwd),
+        "started_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+    }
+    path = metadata_path(process)
+    ensure_directory(path.parent)
+    path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+
+
+def clear_process_metadata(process: ManagedProcess) -> None:
+    path = metadata_path(process)
+    if path.exists():
+        path.unlink()
+
+
+def resolve_managed_process_pid(process: ManagedProcess) -> tuple[int | None, str]:
+    pid = read_pid(process)
+    if pid is not None:
+        if not pid_exists(pid):
+            clear_process_metadata(process)
+            return None, "stale metadata: pid is no longer running"
+        matches = pid_matches_process(pid, process)
+        if matches is False:
+            clear_process_metadata(process)
+            return None, "stale metadata: pid belongs to a different command"
+        return pid, f"pid {pid} from metadata is still running"
+
+    if process.command_patterns:
+        for candidate_pid in find_pids_by_patterns(process.command_patterns):
+            if not pid_exists(candidate_pid):
+                continue
+            matches = pid_matches_process(candidate_pid, process)
+            if matches is False:
+                continue
+            write_process_metadata(process, candidate_pid)
+            return candidate_pid, f"pid {candidate_pid} matched the worker command"
+
+    return None, "worker process is not running"
+
+
+def wait_for_workers(timeout_seconds: int = 15, stable_seconds: float = 3.0) -> None:
+    failures: list[tuple[str, Path, Path]] = []
+    for process in worker_processes(discover_python()):
+        if not wait_for_managed_process(process, timeout_seconds=timeout_seconds, stable_seconds=stable_seconds):
+            failures.append((process.display_name, process.out_log, process.err_log))
+    if failures:
+        details = "\n".join(
+            f"  {name}:\n    {out_log}\n    {err_log}" for name, out_log, err_log in failures
+        )
+        raise RuntimeError(f"One or more worker services failed to stay up:\n{details}")
+
+
+def wait_for_managed_process(
+    process: ManagedProcess,
+    *,
+    timeout_seconds: int = 15,
+    stable_seconds: float = 3.0,
+) -> bool:
+    deadline = time.time() + timeout_seconds
+    stable_since: float | None = None
+    while time.time() < deadline:
+        pid, _detail = resolve_managed_process_pid(process)
+        if pid is None:
+            stable_since = None
+            time.sleep(0.5)
+            continue
+        if stable_since is None:
+            stable_since = time.time()
+        elif time.time() - stable_since >= stable_seconds:
+            return True
+        time.sleep(0.5)
+    return False
+
+
+def worker_runtime_status(process: ManagedProcess) -> tuple[bool, str, int | None]:
+    pid, detail = resolve_managed_process_pid(process)
+    if pid is None:
+        return False, detail, None
+    return True, detail, pid
+
+
+def pid_matches_process(pid: int, process: ManagedProcess) -> bool | None:
+    command_line = get_process_command_line(pid)
+    if not command_line:
+        return None
+    normalized_command = normalize_command_line(command_line)
+    expected_patterns = tuple(process.command_patterns) or tuple(process.argv[1:])
+    if not expected_patterns:
+        return None
+    return any(normalize_command_line(pattern) in normalized_command for pattern in expected_patterns)
+
+
+def get_process_command_line(pid: int) -> str | None:
+    if pid <= 0:
+        return None
+    if os.name == "nt":
+        command = (
+            f'$proc = Get-CimInstance Win32_Process -Filter "ProcessId = {pid}" '
+            '-ErrorAction SilentlyContinue; '
+            'if ($proc -and $proc.CommandLine) { [Console]::Out.Write($proc.CommandLine) }'
+        )
+        result = subprocess.run(
+            ["powershell.exe", "-NoProfile", "-Command", command],
+            capture_output=True,
+            check=False,
+        )
+        if result.returncode != 0:
+            return None
+        value = decode_local_cli_output(result.stdout).strip()
+        return value or None
+
+    ps_command = shutil.which("ps")
+    if not ps_command:
+        return None
+    result = subprocess.run(
+        [ps_command, "-p", str(pid), "-o", "command="],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        return None
+    value = result.stdout.strip()
+    return value or None
+
+
+def normalize_command_line(value: str) -> str:
+    return value.casefold().replace("\\", "/").strip()
+
+
+def decode_local_cli_output(payload: bytes | str | None) -> str:
+    """Decode Windows CLI output defensively so localized tools do not break UTF-8 mode."""
+    if payload is None:
+        return ""
+    if isinstance(payload, str):
+        return payload
+    encodings = [
+        locale.getpreferredencoding(False),
+        locale.getencoding() if hasattr(locale, "getencoding") else None,
+        "utf-8",
+        "mbcs",
+        "gbk",
+        "cp936",
+        "latin-1",
+    ]
+    for encoding in encodings:
+        if not encoding:
+            continue
+        try:
+            return payload.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+        except LookupError:
+            continue
+    return payload.decode("utf-8", errors="ignore")
+
+
+def backlog_targets() -> list[tuple[str, str, str]]:
+    memory_settings = load_memory_layer_settings()
+    perception_stream = os.getenv("INPUT_REDIS_STREAM", "stream:organizational_events")
+    perception_group = os.getenv("INPUT_CONSUMER_GROUP", "perception_layer")
+    return [
+        ("perception", perception_stream, perception_group),
+        ("memory", memory_settings.input_stream, memory_settings.consumer_group),
+    ]
+
+
+def redis_stream_group_lag(stream: str, group: str) -> int | None:
+    redis_url = os.getenv("REDIS_URL", DEFAULT_REDIS_URL)
+    try:
+        import redis
+
+        client = redis.Redis.from_url(redis_url, decode_responses=True)
+        groups = client.xinfo_groups(stream)
+    except Exception:
+        return None
+    for group_info in groups:
+        if group_info.get("name") == group:
+            lag = group_info.get("lag")
+            try:
+                return None if lag is None else int(lag)
+            except (TypeError, ValueError):
+                return None
     return None
 
 
@@ -678,13 +892,13 @@ def pids_listening_on_port(port: int) -> list[int]:
         result = subprocess.run(
             ["netstat", "-ano", "-p", "tcp"],
             capture_output=True,
-            text=True,
             check=False,
         )
         if result.returncode != 0:
             return []
         pattern = re.compile(rf"^\s*TCP\s+\S+:{port}\s+\S+\s+LISTENING\s+(\d+)\s*$", re.IGNORECASE)
-        return sorted({int(match.group(1)) for line in result.stdout.splitlines() if (match := pattern.match(line))})
+        stdout = decode_local_cli_output(result.stdout)
+        return sorted({int(match.group(1)) for line in stdout.splitlines() if (match := pattern.match(line))})
 
     lsof = shutil.which("lsof")
     if not lsof:
@@ -709,20 +923,21 @@ def find_pids_by_patterns(patterns: Iterable[str]) -> list[int]:
         escaped_patterns = [pattern.replace("'", "''") for pattern in patterns]
         conditions = " -or ".join(f"$_.CommandLine -like '*{pattern}*'" for pattern in escaped_patterns)
         command = (
+            "$currentPid = $PID; "
             "Get-CimInstance Win32_Process | "
             "Where-Object { $_.CommandLine -and ("
             f"{conditions}"
-            ") } | Select-Object -ExpandProperty ProcessId"
+            ") -and $_.ProcessId -ne $currentPid } | Select-Object -ExpandProperty ProcessId"
         )
         result = subprocess.run(
             ["powershell.exe", "-NoProfile", "-Command", command],
             capture_output=True,
-            text=True,
             check=False,
         )
         if result.returncode != 0:
             return []
-        return sorted({int(line.strip()) for line in result.stdout.splitlines() if line.strip().isdigit()})
+        stdout = decode_local_cli_output(result.stdout)
+        return sorted({int(line.strip()) for line in stdout.splitlines() if line.strip().isdigit()})
 
     pgrep = shutil.which("pgrep")
     if not pgrep:
@@ -785,10 +1000,10 @@ def pid_exists(pid: int) -> bool:
         result = subprocess.run(
             ["tasklist", "/FI", f"PID eq {pid}"],
             capture_output=True,
-            text=True,
             check=False,
         )
-        return result.returncode == 0 and str(pid) in result.stdout
+        stdout = decode_local_cli_output(result.stdout)
+        return result.returncode == 0 and str(pid) in stdout
     try:
         os.kill(pid, 0)
     except OSError:

@@ -65,15 +65,27 @@ class PerceivedObjectConsumer:
         """Prefer pending messages first, then consume new entries from the Redis stream."""
         if self._pending_messages:
             return list(self._pending_messages)
-        # First reclaim messages already assigned to this consumer before reading new ones.
-        rows = self._redis.xreadgroup(
-            groupname=self.group_name,
-            consumername=self.consumer_name,
-            streams={self.stream_name: "0"},
-            count=self.batch_size,
-            block=0,
-        )
-        if not self._has_messages(rows):
+        try:
+            # First reclaim messages already assigned to this consumer before reading new ones.
+            rows = self._redis.xreadgroup(
+                groupname=self.group_name,
+                consumername=self.consumer_name,
+                streams={self.stream_name: "0"},
+                count=self.batch_size,
+                block=0,
+            )
+            if not self._has_messages(rows):
+                rows = self._redis.xreadgroup(
+                    groupname=self.group_name,
+                    consumername=self.consumer_name,
+                    streams={self.stream_name: ">"},
+                    count=self.batch_size,
+                    block=block_ms,
+                )
+        except Exception as exc:
+            if "NOGROUP" not in str(exc):
+                raise
+            self._ensure_consumer_group()
             rows = self._redis.xreadgroup(
                 groupname=self.group_name,
                 consumername=self.consumer_name,

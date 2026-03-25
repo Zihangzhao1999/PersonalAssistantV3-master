@@ -73,6 +73,36 @@ class LLMAdapter:
         ]
         return self._chat_json(messages, required_string_fields=["summary"], list_fields=["sections"])
 
+    def generate_document_briefing(self, documents: list[dict]) -> dict:
+        """Generate a strategic briefing from the repository origin documents."""
+        document_text = "\n\n".join(
+            (
+                f"{doc.get('title', 'Document')} [{doc.get('path', 'unknown')}]\n"
+                f"{str(doc.get('content', '') or 'Document unavailable.')[:3000]}"
+            )
+            for doc in documents
+        )
+        messages = [
+            {
+                "role": "system",
+                "content": (
+                    "You generate strategic enterprise briefings from product-origin documents. "
+                    "Return strict JSON with keys summary and sections. "
+                    "sections must be a list of objects with title and content. "
+                    "Use exactly these section titles: Origin, Architecture Memory, Carry Forward."
+                ).strip(),
+            },
+            {
+                "role": "user",
+                "content": (
+                    "Analyze the creation and handoff materials below. "
+                    "Write a concise executive summary plus the three required sections.\n\n"
+                    f"{document_text}"
+                ),
+            },
+        ]
+        return self._chat_json(messages, required_string_fields=["summary"], list_fields=["sections"])
+
     def detect_risks(self, events: list[dict]) -> list[dict]:
         if not events:
             return []

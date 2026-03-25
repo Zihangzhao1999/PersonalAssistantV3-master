@@ -64,6 +64,10 @@ source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
+The macOS stack launchers prefer the active virtual environment and repo-local
+`.venv` before falling back to `CONDA_PREFIX`, so an active conda base shell
+should not override the project interpreter.
+
 Install the frontend dependencies:
 
 ```bash
@@ -104,6 +108,12 @@ Start the full stack:
 
 ```bash
 ./scripts/start_full_stack.sh
+```
+
+If you ever need to force the interpreter explicitly:
+
+```bash
+PYTHON_BIN=./.venv/bin/python ./scripts/start_full_stack.sh
 ```
 
 Stop, restart, and inspect status:

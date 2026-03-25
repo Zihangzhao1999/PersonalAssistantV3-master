@@ -6,12 +6,15 @@ import json
 import sqlite3
 from contextlib import closing
 from pathlib import Path
+from typing import Callable, TypeVar
 
 from common.config import load_output_layer_settings
 from common.utils import ensure_directory, stable_event_id, utc_now
 from output_layer.backend.models.feedback import FeedbackRecord
 from output_layer.backend.models.notification import NotificationRecord
 from output_layer.backend.models.user import UserPreference
+
+T = TypeVar("T")
 
 
 class OutputPersistence:
@@ -72,12 +75,25 @@ class OutputPersistence:
             )
             connection.commit()
 
+    def _with_schema_retry(self, operation: Callable[[], T]) -> T:
+        """Retry one SQLite operation after lazily re-initializing the schema."""
+        try:
+            return operation()
+        except sqlite3.OperationalError as exc:
+            if "no such table" not in str(exc).lower():
+                raise
+            self._initialize()
+            return operation()
+
     def get_user_record(self, user_id: str) -> dict | None:
-        with closing(self._connect()) as connection:
-            cursor = connection.cursor()
-            cursor.execute("SELECT * FROM users WHERE user_id = ?", (user_id,))
-            row = cursor.fetchone()
-        return dict(row) if row else None
+        def _query() -> dict | None:
+            with closing(self._connect()) as connection:
+                cursor = connection.cursor()
+                cursor.execute("SELECT * FROM users WHERE user_id = ?", (user_id,))
+                row = cursor.fetchone()
+            return dict(row) if row else None
+
+        return self._with_schema_retry(_query)
 
     def upsert_user(
         self,
@@ -90,46 +106,49 @@ class OutputPersistence:
         now = utc_now().isoformat()
         existing = self.get_user_record(preference.user_id)
         created_at = existing.get("created_at", now) if existing else now
-        with closing(self._connect()) as connection:
-            cursor = connection.cursor()
-            cursor.execute(
-                """
-                INSERT INTO users (
-                    user_id, email, password_hash, password_salt, channels_json,
-                    receive_risks, receive_tasks, receive_briefings,
-                    slack_webhook_url, teams_webhook_url, mobile_endpoint,
-                    created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(user_id) DO UPDATE SET
-                    email = excluded.email,
-                    password_hash = excluded.password_hash,
-                    password_salt = excluded.password_salt,
-                    channels_json = excluded.channels_json,
-                    receive_risks = excluded.receive_risks,
-                    receive_tasks = excluded.receive_tasks,
-                    receive_briefings = excluded.receive_briefings,
-                    slack_webhook_url = excluded.slack_webhook_url,
-                    teams_webhook_url = excluded.teams_webhook_url,
-                    mobile_endpoint = excluded.mobile_endpoint,
-                    updated_at = excluded.updated_at
-                """,
-                (
-                    preference.user_id,
-                    preference.email,
-                    password_hash,
-                    password_salt,
-                    json.dumps(preference.channels, ensure_ascii=False),
-                    int(preference.receive_risks),
-                    int(preference.receive_tasks),
-                    int(preference.receive_briefings),
-                    preference.slack_webhook_url,
-                    preference.teams_webhook_url,
-                    preference.mobile_endpoint,
-                    created_at,
-                    now,
-                ),
-            )
-            connection.commit()
+        def _upsert() -> None:
+            with closing(self._connect()) as connection:
+                cursor = connection.cursor()
+                cursor.execute(
+                    """
+                    INSERT INTO users (
+                        user_id, email, password_hash, password_salt, channels_json,
+                        receive_risks, receive_tasks, receive_briefings,
+                        slack_webhook_url, teams_webhook_url, mobile_endpoint,
+                        created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(user_id) DO UPDATE SET
+                        email = excluded.email,
+                        password_hash = excluded.password_hash,
+                        password_salt = excluded.password_salt,
+                        channels_json = excluded.channels_json,
+                        receive_risks = excluded.receive_risks,
+                        receive_tasks = excluded.receive_tasks,
+                        receive_briefings = excluded.receive_briefings,
+                        slack_webhook_url = excluded.slack_webhook_url,
+                        teams_webhook_url = excluded.teams_webhook_url,
+                        mobile_endpoint = excluded.mobile_endpoint,
+                        updated_at = excluded.updated_at
+                    """,
+                    (
+                        preference.user_id,
+                        preference.email,
+                        password_hash,
+                        password_salt,
+                        json.dumps(preference.channels, ensure_ascii=False),
+                        int(preference.receive_risks),
+                        int(preference.receive_tasks),
+                        int(preference.receive_briefings),
+                        preference.slack_webhook_url,
+                        preference.teams_webhook_url,
+                        preference.mobile_endpoint,
+                        created_at,
+                        now,
+                    ),
+                )
+                connection.commit()
+
+        self._with_schema_retry(_upsert)
         return self.get_user_preference(preference.user_id) or preference
 
     def update_user_preference(self, user_id: str, updates: dict) -> UserPreference:
@@ -179,11 +198,14 @@ class OutputPersistence:
         )
 
     def list_user_preferences(self) -> list[UserPreference]:
-        with closing(self._connect()) as connection:
-            cursor = connection.cursor()
-            cursor.execute("SELECT * FROM users ORDER BY user_id")
-            rows = cursor.fetchall()
-        return [self.get_user_preference(row["user_id"]) for row in rows if row]
+        def _query() -> list[UserPreference]:
+            with closing(self._connect()) as connection:
+                cursor = connection.cursor()
+                cursor.execute("SELECT * FROM users ORDER BY user_id")
+                rows = cursor.fetchall()
+            return [self.get_user_preference(row["user_id"]) for row in rows if row]
+
+        return self._with_schema_retry(_query)
 
     def save_feedback(self, payload: dict) -> dict:
         """Persist one feedback record in a queryable relational store."""
@@ -197,85 +219,97 @@ class OutputPersistence:
             metadata=payload.get("metadata", {}),
             recorded_at=payload.get("recorded_at", utc_now().isoformat()),
         )
-        with closing(self._connect()) as connection:
-            cursor = connection.cursor()
-            cursor.execute(
-                """
-                INSERT OR REPLACE INTO feedback_records (
-                    feedback_id, user_id, feedback_type, prompt, correction,
-                    payload_json, metadata_json, recorded_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    feedback.feedback_id,
-                    feedback.user_id,
-                    feedback.feedback_type,
-                    feedback.prompt,
-                    feedback.correction,
-                    json.dumps(feedback.payload, ensure_ascii=False),
-                    json.dumps(feedback.metadata, ensure_ascii=False),
-                    feedback.recorded_at,
-                ),
-            )
-            connection.commit()
+        def _save() -> None:
+            with closing(self._connect()) as connection:
+                cursor = connection.cursor()
+                cursor.execute(
+                    """
+                    INSERT OR REPLACE INTO feedback_records (
+                        feedback_id, user_id, feedback_type, prompt, correction,
+                        payload_json, metadata_json, recorded_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        feedback.feedback_id,
+                        feedback.user_id,
+                        feedback.feedback_type,
+                        feedback.prompt,
+                        feedback.correction,
+                        json.dumps(feedback.payload, ensure_ascii=False),
+                        json.dumps(feedback.metadata, ensure_ascii=False),
+                        feedback.recorded_at,
+                    ),
+                )
+                connection.commit()
+
+        self._with_schema_retry(_save)
         return feedback.to_dict()
 
     def list_feedback(self) -> list[dict]:
-        with closing(self._connect()) as connection:
-            cursor = connection.cursor()
-            cursor.execute("SELECT * FROM feedback_records ORDER BY recorded_at DESC")
-            rows = cursor.fetchall()
-        return [
-            FeedbackRecord(
-                feedback_id=row["feedback_id"],
-                user_id=row["user_id"],
-                feedback_type=row["feedback_type"],
-                prompt=row["prompt"],
-                correction=row["correction"],
-                payload=json.loads(row["payload_json"] or "{}"),
-                metadata=json.loads(row["metadata_json"] or "{}"),
-                recorded_at=row["recorded_at"],
-            ).to_dict()
-            for row in rows
-        ]
+        def _query() -> list[dict]:
+            with closing(self._connect()) as connection:
+                cursor = connection.cursor()
+                cursor.execute("SELECT * FROM feedback_records ORDER BY recorded_at DESC")
+                rows = cursor.fetchall()
+            return [
+                FeedbackRecord(
+                    feedback_id=row["feedback_id"],
+                    user_id=row["user_id"],
+                    feedback_type=row["feedback_type"],
+                    prompt=row["prompt"],
+                    correction=row["correction"],
+                    payload=json.loads(row["payload_json"] or "{}"),
+                    metadata=json.loads(row["metadata_json"] or "{}"),
+                    recorded_at=row["recorded_at"],
+                ).to_dict()
+                for row in rows
+            ]
+
+        return self._with_schema_retry(_query)
 
     def save_notification(self, notification: NotificationRecord) -> dict:
         """Persist one normalized notification or delivery audit record."""
         payload = notification.to_dict()
-        with closing(self._connect()) as connection:
-            cursor = connection.cursor()
-            cursor.execute(
-                """
-                INSERT OR REPLACE INTO notifications (
-                    notification_id, channel, status, payload_json, metadata_json, recorded_at
-                ) VALUES (?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    notification.notification_id,
-                    notification.channel,
-                    notification.status,
-                    json.dumps(notification.payload, ensure_ascii=False),
-                    json.dumps(notification.metadata, ensure_ascii=False),
-                    notification.recorded_at,
-                ),
-            )
-            connection.commit()
+        def _save() -> None:
+            with closing(self._connect()) as connection:
+                cursor = connection.cursor()
+                cursor.execute(
+                    """
+                    INSERT OR REPLACE INTO notifications (
+                        notification_id, channel, status, payload_json, metadata_json, recorded_at
+                    ) VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        notification.notification_id,
+                        notification.channel,
+                        notification.status,
+                        json.dumps(notification.payload, ensure_ascii=False),
+                        json.dumps(notification.metadata, ensure_ascii=False),
+                        notification.recorded_at,
+                    ),
+                )
+                connection.commit()
+
+        self._with_schema_retry(_save)
         return payload
 
     def list_notifications(self) -> list[dict]:
         """Return notifications in chronological order for stable API semantics."""
-        with closing(self._connect()) as connection:
-            cursor = connection.cursor()
-            cursor.execute("SELECT rowid, * FROM notifications ORDER BY recorded_at ASC, rowid ASC")
-            rows = cursor.fetchall()
-        return [
-            NotificationRecord(
-                notification_id=row["notification_id"],
-                channel=row["channel"],
-                status=row["status"],
-                payload=json.loads(row["payload_json"] or "{}"),
-                metadata=json.loads(row["metadata_json"] or "{}"),
-                recorded_at=row["recorded_at"],
-            ).to_dict()
-            for row in rows
-        ]
+        def _query() -> list[dict]:
+            with closing(self._connect()) as connection:
+                cursor = connection.cursor()
+                cursor.execute("SELECT rowid, * FROM notifications ORDER BY recorded_at ASC, rowid ASC")
+                rows = cursor.fetchall()
+            return [
+                NotificationRecord(
+                    notification_id=row["notification_id"],
+                    channel=row["channel"],
+                    status=row["status"],
+                    payload=json.loads(row["payload_json"] or "{}"),
+                    metadata=json.loads(row["metadata_json"] or "{}"),
+                    recorded_at=row["recorded_at"],
+                ).to_dict()
+                for row in rows
+            ]
+
+        return self._with_schema_retry(_query)

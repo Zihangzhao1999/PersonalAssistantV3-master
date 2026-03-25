@@ -92,6 +92,21 @@ function Get-AgentViteCommand {
     throw "Unable to find the local Vite executable. Run npm install in output_layer/frontend first."
 }
 
+function Get-AgentNpm {
+    $candidates = @(
+        (Get-Command npm.cmd -ErrorAction SilentlyContinue),
+        (Get-Command npm -ErrorAction SilentlyContinue)
+    )
+
+    foreach ($candidate in $candidates) {
+        if ($candidate) {
+            return $candidate.Source
+        }
+    }
+
+    throw "Unable to find npm. Install Node.js and ensure npm is available on PATH."
+}
+
 function Initialize-AgentRuntimeEnv {
     param(
         [Parameter(Mandatory = $true)]

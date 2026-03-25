@@ -52,7 +52,15 @@ export type HealthPayload = {
 
 export type ApiRequestErrorKind = "http" | "network";
 
-const API_BASE = (import.meta as any).env?.VITE_API_BASE_URL || "http://127.0.0.1:8002";
+function resolveApiBase() {
+  const configured = (import.meta as any).env?.VITE_API_BASE_URL;
+  if (configured) {
+    return configured;
+  }
+  return "http://127.0.0.1:8002";
+}
+
+const API_BASE = resolveApiBase();
 const TOKEN_STORAGE_KEY = "agent-analysis-output-token";
 
 export class ApiRequestError extends Error {

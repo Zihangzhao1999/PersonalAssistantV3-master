@@ -18,6 +18,7 @@ if __package__ in {None, ""}:
 
 import json
 import unittest
+from datetime import date
 from urllib import request
 from urllib.error import HTTPError
 
@@ -71,6 +72,18 @@ class FakeLLMAdapter:
             raise self.error
         return self.briefing_payload
 
+    def generate_document_briefing(self, documents):
+        if self.error:
+            raise self.error
+        return {
+            "summary": "LLM generated origin briefing summary",
+            "sections": [
+                {"title": "Origin", "content": "Origin section"},
+                {"title": "Architecture Memory", "content": "Architecture Memory section"},
+                {"title": "Carry Forward", "content": "Carry Forward section"},
+            ],
+        }
+
 
 class FakeDriveProvider:
     def __init__(self):
@@ -119,11 +132,18 @@ class ReasoningLayerTests(unittest.TestCase):
         MemoryWriterService().process_available()
         query_service = QueryService()
         self.retriever = MemoryRetriever(query_service=query_service)
+        self.normal_day = lambda: date(2026, 3, 25)
+
+    def _standard_summarizer(self, llm_adapter=None) -> Summarizer:
+        kwargs = {"current_local_date_provider": self.normal_day}
+        if llm_adapter is not None:
+            kwargs["llm_adapter"] = llm_adapter
+        return Summarizer(self.retriever, **kwargs)
 
     def test_reasoning_modules_and_event_trigger(self):
         risks = RiskDetector(self.retriever).scan_for_risks()
         tasks = TaskExtractor(self.retriever).scan_recent_events()
-        briefing = Summarizer(self.retriever).generate_briefing("day")
+        briefing = self._standard_summarizer().generate_briefing("day")
         answer = QAEngine(self.retriever).answer("What is the latest update on PROJ-123?")
         prediction = Simulator(self.retriever).predict_project_delay("PROJ-123")
 
@@ -137,7 +157,7 @@ class ReasoningLayerTests(unittest.TestCase):
         published = EventTrigger(
             risk_detector=RiskDetector(self.retriever),
             task_extractor=TaskExtractor(self.retriever),
-            summarizer=Summarizer(self.retriever),
+            summarizer=self._standard_summarizer(),
         ).process_available()
         self.assertGreaterEqual(published["risks"], 1)
         self.assertGreaterEqual(published["tasks"], 1)
@@ -160,13 +180,12 @@ class ReasoningLayerTests(unittest.TestCase):
         self.assertIn("PROJ-123", answer.answer)
 
     def test_summarizer_uses_llm_and_falls_back_on_error(self):
-        llm_briefing = Summarizer(self.retriever, llm_adapter=FakeLLMAdapter()).generate_briefing("day")
+        llm_briefing = self._standard_summarizer(llm_adapter=FakeLLMAdapter()).generate_briefing("day")
         self.assertEqual(llm_briefing.summary, "LLM generated briefing summary")
         self.assertTrue(llm_briefing.key_risks)
         self.assertTrue(llm_briefing.key_tasks)
 
-        fallback_briefing = Summarizer(
-            self.retriever,
+        fallback_briefing = self._standard_summarizer(
             llm_adapter=FakeLLMAdapter(error=QwenClientError("bad json")),
         ).generate_briefing("day")
         self.assertNotEqual(fallback_briefing.summary, "")
@@ -206,7 +225,7 @@ class ReasoningLayerTests(unittest.TestCase):
         trigger = EventTrigger(
             risk_detector=RiskDetector(self.retriever),
             task_extractor=TaskExtractor(self.retriever),
-            summarizer=Summarizer(self.retriever, llm_adapter=FakeLLMAdapter(enabled=False)),
+            summarizer=self._standard_summarizer(llm_adapter=FakeLLMAdapter(enabled=False)),
         )
         published = trigger.process_available()
         self.assertGreaterEqual(published["briefings"], 1)

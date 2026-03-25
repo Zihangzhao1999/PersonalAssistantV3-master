@@ -13,6 +13,14 @@ import { useOutputApiHealth } from "./hooks/useOutputApiHealth";
 import { useWebSocket } from "./hooks/useWebSocket";
 
 const DEFAULT_PAGE = "dashboard";
+const PAGE_TITLES: Record<string, string> = {
+  dashboard: "Command Center",
+  risks: "Risk Intelligence",
+  tasks: "Task Operations",
+  briefings: "Executive Briefings",
+  search: "Knowledge Q&A",
+  settings: "Workspace Settings",
+};
 
 function currentPageFromHash() {
   // The app uses hash routing so the static and dev-server deployments share one simple router.
@@ -44,6 +52,11 @@ export default function App() {
     setPage(nextPage);
   };
 
+  useEffect(() => {
+    const pageLabel = PAGE_TITLES[page] || "Control Center";
+    document.title = `Skylar | ${pageLabel}`;
+  }, [page]);
+
   let content = <Dashboard refreshToken={refreshToken} />;
   if (page === "risks") {
     content = <Risks refreshToken={refreshToken} />;
@@ -66,7 +79,9 @@ export default function App() {
       websocketConnected={connected}
       latestChannel={latestMessage?.channel}
     >
-      {content}
+      <div key={page} className="page-enter">
+        {content}
+      </div>
     </AppLayout>
   );
 }
