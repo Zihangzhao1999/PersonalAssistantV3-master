@@ -11,12 +11,8 @@
 /output_layer/frontend/node_modules/
 /output_layer/frontend/dist/
 /.venv/
-__pycache__/
-*.pyc
-.pytest_cache/
-.DS_Store
+/__pycache__/
 /.coverage
 /perception_layer/data/fasttext/
 /perception_layer/data/models/
-/perception_layer/data/tmp/
 /.tmp-runtime-env-tests/
