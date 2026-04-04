@@ -11,7 +11,7 @@
             "justMyCode": true,
             "env": {
                 "PYTHONUTF8": "1",
-                "GMAIL_QUERY": "in:inbox",
+                "GMAIL_QUERY": "in:inbox category:primary",
                 "GMAIL_MAX_RESULTS": "20"
             }
         },

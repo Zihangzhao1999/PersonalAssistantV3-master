@@ -3,7 +3,10 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import os
 import re
+import tempfile
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterable
@@ -18,23 +21,70 @@ def ensure_directory(path: Path) -> Path:
     return path
 
 
+def _parse_json_with_recovery(text: str):
+    stripped = text.lstrip()
+    if not stripped:
+        raise json.JSONDecodeError("empty payload", text, 0)
+    decoder = json.JSONDecoder()
+    payload, end_index = decoder.raw_decode(stripped)
+    trailing = stripped[end_index:].strip()
+    return payload, bool(trailing)
+
+
 def read_json_file(path: Path, default):
     if not path.exists():
         return default
     try:
-        with path.open("r", encoding="utf-8") as handle:
-            content = handle.read().strip()
-            if not content:
-                return default
-            return json.loads(content)
-    except (json.JSONDecodeError, OSError):
+        raw = path.read_bytes()
+    except OSError:
         return default
+    if not raw.strip():
+        return default
+
+    attempted_encodings = ["utf-8", "utf-8-sig", "cp1252", "latin-1", "gbk"]
+    for encoding in attempted_encodings:
+        try:
+            text = raw.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+        try:
+            payload, had_trailing = _parse_json_with_recovery(text)
+        except json.JSONDecodeError:
+            continue
+        if encoding != "utf-8" or had_trailing:
+            try:
+                write_json_file(path, payload)
+            except OSError:
+                pass
+        return payload
+    return default
 
 
 def write_json_file(path: Path, payload) -> None:
     ensure_directory(path.parent)
-    with path.open("w", encoding="utf-8") as handle:
-        json.dump(payload, handle, ensure_ascii=False, indent=2)
+    fd, temp_path = tempfile.mkstemp(prefix=f"{path.name}.", suffix=".tmp", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as handle:
+            json.dump(payload, handle, ensure_ascii=False, indent=2)
+        try:
+            for attempt in range(3):
+                try:
+                    os.replace(temp_path, path)
+                    break
+                except PermissionError:
+                    if attempt == 2:
+                        raise
+                    time.sleep(0.1)
+        except PermissionError:
+            with path.open("w", encoding="utf-8", newline="") as handle:
+                json.dump(payload, handle, ensure_ascii=False, indent=2)
+            os.remove(temp_path)
+    except Exception:
+        try:
+            os.remove(temp_path)
+        except OSError:
+            pass
+        raise
 
 
 def sanitize_text(text: str) -> str:

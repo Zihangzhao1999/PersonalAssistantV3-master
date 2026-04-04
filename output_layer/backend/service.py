@@ -30,28 +30,42 @@ class OutputCollectorService:
         self._stop_event = threading.Event()
         self._threads: list[threading.Thread] = []
         self._started = False
+        self._process_lock = threading.RLock()
 
     def _handle_payload(self, key: str, payload: dict) -> None:
         """Route one consumed payload to the matching persistence and broadcast handlers."""
-        if key == "risks":
-            self.store.save_risks(payload)
-        elif key == "tasks":
-            self.store.save_tasks(payload)
-        elif key == "briefings":
-            self.store.save_briefing(payload)
-        elif key == "drafts":
-            self.store.save_drafts(payload)
-        if self.broadcaster is not None:
-            self.broadcaster(key, self.store.web_formatter.format(key, payload))
+        with self._process_lock:
+            if key == "risks":
+                self.store.save_risks(payload)
+            elif key == "tasks":
+                self.store.save_tasks(payload)
+            elif key == "briefings":
+                self.store.save_briefing(payload)
+            elif key == "drafts":
+                self.store.save_drafts(payload)
+            if self.broadcaster is not None:
+                self.broadcaster(key, self.store.web_formatter.format(key, payload))
 
     def process_available(self) -> dict[str, int]:
         """Drain any currently available consumer payloads in a single synchronous pass."""
-        processed = {"risks": 0, "tasks": 0, "briefings": 0, "drafts": 0}
-        for key, consumer in self.consumers.items():
-            for payload in consumer.consume_available():
-                self._handle_payload(key, payload)
-                processed[key] += 1
-        return processed
+        with self._process_lock:
+            processed = {"risks": 0, "tasks": 0, "briefings": 0, "drafts": 0}
+            for key, consumer in self.consumers.items():
+                for payload in consumer.consume_available():
+                    self._handle_payload(key, payload)
+                    processed[key] += 1
+            return processed
+
+    @property
+    def background_running(self) -> bool:
+        """Expose whether the background consumer threads are currently active."""
+        return self._started
+
+    def refresh_for_request(self) -> dict[str, int]:
+        """Synchronously refresh outputs only when no background consumers are active."""
+        if self.background_running:
+            return {"risks": 0, "tasks": 0, "briefings": 0, "drafts": 0}
+        return self.process_available()
 
     def start_background(self) -> None:
         """Start one daemon thread per consumer for the formal Redis-subscription path."""

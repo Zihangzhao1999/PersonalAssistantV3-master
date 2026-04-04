@@ -11,8 +11,35 @@ export type RiskPayload = {
 };
 
 export type TaskPayload = {
-  tasks: Array<Record<string, any>>;
-  reminder_summary: Record<string, number>;
+  tasks: AutoTodoTask[];
+  reminder_summary: ReminderSummary;
+};
+
+export type ReminderSummary = {
+  overdue: number;
+  due_soon: number;
+  high_priority: number;
+  none: number;
+  requires_attention: number;
+};
+
+export type AutoTodoTask = {
+  task_id: string;
+  title: string;
+  description?: string;
+  sender?: string;
+  assignee: string;
+  due_date: string;
+  priority: string;
+  status: "in_progress" | "completed";
+  classification: "important_customer_requirement" | "important_meeting" | string;
+  asana_task_gid: string;
+  permalink_url: string;
+  gmail_message_id: string;
+  gmail_thread_id?: string;
+  due_status: string;
+  reminder_required: boolean;
+  reminder_reason: string;
 };
 
 export type BriefingPayload = {
@@ -146,8 +173,9 @@ export function getRisks() {
   return requestJson<RiskPayload>("/api/risks");
 }
 
-export function getTasks() {
-  return requestJson<TaskPayload>("/api/tasks");
+export function getTasks(includeCompleted = false) {
+  const suffix = includeCompleted ? "?include_completed=true" : "";
+  return requestJson<TaskPayload>(`/api/tasks${suffix}`);
 }
 
 export function getBriefings() {

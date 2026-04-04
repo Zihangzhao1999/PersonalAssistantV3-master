@@ -222,3 +222,15 @@ class InputLayerDatabase:
                 (integration_id,),
             )
             connection.commit()
+
+    def delete_raw_records_by_source(self, source: str) -> int:
+        self._ensure_ready()
+        with closing(self._connect()) as connection:
+            cursor = connection.cursor()
+            cursor.execute(
+                "DELETE FROM raw_records WHERE source = ?",
+                (source,),
+            )
+            deleted = cursor.rowcount or 0
+            connection.commit()
+        return deleted

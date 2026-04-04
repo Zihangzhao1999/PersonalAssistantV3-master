@@ -25,6 +25,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from common.constants import DATA_DIR
+from common.config import GmailSettings
 from common.models import OrganizationalEvent
 from common.test_support import reset_runtime_state
 from input_layer import main as input_main
@@ -161,6 +162,41 @@ class InputMainRuntimeTests(unittest.TestCase):
         self.assertEqual(service.sync_calls, 1)
         sleep_mock.assert_called_once_with(7)
         self.assertIn("input_layer sleeping seconds=7", stdout.getvalue())
+
+    def test_main_logs_effective_gmail_query_once_at_startup(self):
+        service = FakeInputService(
+            events=[],
+            connector_runs=[{"connector": "gmail", "status": "no_new_data", "fetched_count": 0, "filtered_count": 0, "published_count": 0, "error": None}],
+        )
+
+        with patch("input_layer.main.load_standard_env_defaults"), patch(
+            "input_layer.main._warn_if_conda_python_is_not_active"
+        ), patch(
+            "input_layer.main.load_gmail_settings",
+            return_value=GmailSettings(
+                client_secret_file="client.json",
+                token_file="token.json",
+                query="in:inbox category:primary",
+                max_results=20,
+            ),
+        ), patch(
+            "input_layer.main.get_input_layer_config",
+            return_value=SimpleNamespace(settings=SimpleNamespace(sync_interval_seconds=9)),
+        ), patch(
+            "input_layer.main.build_default_service",
+            return_value=service,
+        ), patch(
+            "input_layer.main._append_event_log"
+        ), patch(
+            "input_layer.main._append_runtime_log"
+        ) as append_runtime_log, patch(
+            "sys.stdout", new_callable=io.StringIO
+        ) as stdout:
+            input_main.main(["--oneshot"])
+
+        output = stdout.getvalue()
+        self.assertIn("input_layer gmail_query='in:inbox category:primary' max_results=20", output)
+        append_runtime_log.assert_any_call("input_layer gmail_query='in:inbox category:primary' max_results=20")
 
 
 if __name__ == "__main__":

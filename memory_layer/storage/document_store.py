@@ -197,6 +197,15 @@ class DocumentStore:
             "source_event": json.loads(row["source_event_json"]) if row["source_event_json"] else {},
         }
 
+    def _existing_record_for(self, perception_id: str, fallback_write_id: str) -> dict[str, Any]:
+        record = self.get_by_perception_id(perception_id)
+        if not record:
+            raise RuntimeError(f"failed to load existing perceived object {perception_id}")
+        existing_log = self.get_latest_write_log_for_perception(perception_id)
+        record["write_id"] = existing_log["write_id"] if existing_log else fallback_write_id
+        record["already_exists"] = True
+        return record
+
     def add(self, perceived_object: PerceivedObject) -> dict[str, Any]:
         """Append a new versioned snapshot and create a write-log entry for projections."""
         event = perceived_object.source_event
@@ -204,130 +213,129 @@ class DocumentStore:
         expires_at = self._expires_at_for(perceived_object)
         write_id = f"write_{uuid.uuid4().hex}"
 
-        with closing(self._connect()) as connection:
-            cursor = connection.cursor()
-            cursor.execute(
-                """
-                SELECT perception_id
-                FROM perceived_object_versions
-                WHERE perception_id = ?
-                """,
-                (perceived_object.perception_id,),
-            )
-            existing_row = cursor.fetchone()
-            if existing_row:
-                record = self.get_by_perception_id(perceived_object.perception_id)
-                if not record:
-                    raise RuntimeError(f"failed to load existing perceived object {perceived_object.perception_id}")
-                existing_log = self.get_latest_write_log_for_perception(perceived_object.perception_id)
-                record["write_id"] = existing_log["write_id"] if existing_log else write_id
-                record["already_exists"] = True
-                return record
-
-            cursor.execute(
-                """
-                SELECT perception_id, version_number
-                FROM perceived_object_current
-                WHERE original_event_id = ?
-                """,
-                (perceived_object.original_event_id,),
-            )
-            current_row = cursor.fetchone()
-            version_number = (current_row["version_number"] + 1) if current_row else 1
-
-            if current_row:
-                # Closing the previous version here preserves a full lineage while keeping
-                # the separate current-pointer table trivial to query.
+        try:
+            with closing(self._connect()) as connection:
+                cursor = connection.cursor()
                 cursor.execute(
                     """
-                    UPDATE perceived_object_versions
-                    SET is_current = 0, valid_to = ?
+                    SELECT perception_id
+                    FROM perceived_object_versions
                     WHERE perception_id = ?
                     """,
-                    (perceived_object.timestamp.isoformat(), current_row["perception_id"]),
+                    (perceived_object.perception_id,),
                 )
+                existing_row = cursor.fetchone()
+                if existing_row:
+                    return self._existing_record_for(perceived_object.perception_id, write_id)
 
-            cursor.execute(
-                """
-                INSERT INTO perceived_object_versions (
-                    perception_id, original_event_id, version_number, is_current, valid_from, valid_to,
-                    expires_at, is_expired, source, source_category, language, confidence, processing_time_ms,
-                    timestamp, content_preview, sentiment_json, entities_json, relationships_json,
-                    classification_json, embedding_json, source_event_json, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    perceived_object.perception_id,
-                    perceived_object.original_event_id,
-                    version_number,
-                    1,
-                    perceived_object.timestamp.isoformat(),
-                    None,
-                    expires_at.isoformat() if expires_at else None,
-                    1 if expires_at and expires_at <= now else 0,
-                    event.source if event else "",
-                    event.source_category if event else "",
-                    perceived_object.language,
-                    perceived_object.confidence,
-                    perceived_object.processing_time_ms,
-                    perceived_object.timestamp.isoformat(),
-                    perceived_object.content_preview,
-                    json.dumps(perceived_object.sentiment.to_dict() if perceived_object.sentiment else {}),
-                    json.dumps([entity.to_dict() for entity in perceived_object.entities]),
-                    json.dumps([relationship.to_dict() for relationship in perceived_object.relationships]),
-                    json.dumps(perceived_object.classification_tags),
-                    json.dumps(perceived_object.embedding.to_dict() if perceived_object.embedding else None),
-                    json.dumps(event.to_dict() if event else {}),
-                    now.isoformat(),
-                ),
-            )
-            cursor.execute("DELETE FROM entities WHERE perception_id = ?", (perceived_object.perception_id,))
-            for entity in perceived_object.entities:
                 cursor.execute(
                     """
-                    INSERT INTO entities (perception_id, entity_text, entity_type, confidence)
-                    VALUES (?, ?, ?, ?)
+                    SELECT perception_id, version_number
+                    FROM perceived_object_current
+                    WHERE original_event_id = ?
                     """,
-                    (perceived_object.perception_id, entity.text, entity.type, entity.confidence),
+                    (perceived_object.original_event_id,),
                 )
-            cursor.execute(
-                """
-                INSERT INTO perceived_object_current (original_event_id, perception_id, version_number, updated_at)
-                VALUES (?, ?, ?, ?)
-                ON CONFLICT(original_event_id)
-                DO UPDATE SET
-                    perception_id = excluded.perception_id,
-                    version_number = excluded.version_number,
-                    updated_at = excluded.updated_at
-                """,
-                (
-                    perceived_object.original_event_id,
-                    perceived_object.perception_id,
-                    version_number,
-                    now.isoformat(),
-                ),
-            )
-            cursor.execute(
-                """
-                INSERT INTO memory_write_log (
-                    write_id, perception_id, original_event_id, version_number, document_status,
-                    vector_status, graph_status, last_error, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    write_id,
-                    perceived_object.perception_id,
-                    perceived_object.original_event_id,
-                    version_number,
-                    "succeeded",
-                    "pending",
-                    "pending",
-                    None,
-                    now.isoformat(),
-                    now.isoformat(),
-                ),
-            )
-            connection.commit()
+                current_row = cursor.fetchone()
+                version_number = (current_row["version_number"] + 1) if current_row else 1
+
+                if current_row:
+                    # Closing the previous version here preserves a full lineage while keeping
+                    # the separate current-pointer table trivial to query.
+                    cursor.execute(
+                        """
+                        UPDATE perceived_object_versions
+                        SET is_current = 0, valid_to = ?
+                        WHERE perception_id = ?
+                        """,
+                        (perceived_object.timestamp.isoformat(), current_row["perception_id"]),
+                    )
+
+                cursor.execute(
+                    """
+                    INSERT INTO perceived_object_versions (
+                        perception_id, original_event_id, version_number, is_current, valid_from, valid_to,
+                        expires_at, is_expired, source, source_category, language, confidence, processing_time_ms,
+                        timestamp, content_preview, sentiment_json, entities_json, relationships_json,
+                        classification_json, embedding_json, source_event_json, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        perceived_object.perception_id,
+                        perceived_object.original_event_id,
+                        version_number,
+                        1,
+                        perceived_object.timestamp.isoformat(),
+                        None,
+                        expires_at.isoformat() if expires_at else None,
+                        1 if expires_at and expires_at <= now else 0,
+                        event.source if event else "",
+                        event.source_category if event else "",
+                        perceived_object.language,
+                        perceived_object.confidence,
+                        perceived_object.processing_time_ms,
+                        perceived_object.timestamp.isoformat(),
+                        perceived_object.content_preview,
+                        json.dumps(perceived_object.sentiment.to_dict() if perceived_object.sentiment else {}),
+                        json.dumps([entity.to_dict() for entity in perceived_object.entities]),
+                        json.dumps([relationship.to_dict() for relationship in perceived_object.relationships]),
+                        json.dumps(perceived_object.classification_tags),
+                        json.dumps(perceived_object.embedding.to_dict() if perceived_object.embedding else None),
+                        json.dumps(event.to_dict() if event else {}),
+                        now.isoformat(),
+                    ),
+                )
+                cursor.execute("DELETE FROM entities WHERE perception_id = ?", (perceived_object.perception_id,))
+                for entity in perceived_object.entities:
+                    cursor.execute(
+                        """
+                        INSERT INTO entities (perception_id, entity_text, entity_type, confidence)
+                        VALUES (?, ?, ?, ?)
+                        """,
+                        (perceived_object.perception_id, entity.text, entity.type, entity.confidence),
+                    )
+                cursor.execute(
+                    """
+                    INSERT INTO perceived_object_current (original_event_id, perception_id, version_number, updated_at)
+                    VALUES (?, ?, ?, ?)
+                    ON CONFLICT(original_event_id)
+                    DO UPDATE SET
+                        perception_id = excluded.perception_id,
+                        version_number = excluded.version_number,
+                        updated_at = excluded.updated_at
+                    """,
+                    (
+                        perceived_object.original_event_id,
+                        perceived_object.perception_id,
+                        version_number,
+                        now.isoformat(),
+                    ),
+                )
+                cursor.execute(
+                    """
+                    INSERT INTO memory_write_log (
+                        write_id, perception_id, original_event_id, version_number, document_status,
+                        vector_status, graph_status, last_error, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        write_id,
+                        perceived_object.perception_id,
+                        perceived_object.original_event_id,
+                        version_number,
+                        "succeeded",
+                        "pending",
+                        "pending",
+                        None,
+                        now.isoformat(),
+                        now.isoformat(),
+                    ),
+                )
+                connection.commit()
+        except sqlite3.IntegrityError as exc:
+            if "perceived_object_versions.perception_id" not in str(exc):
+                raise
+            return self._existing_record_for(perceived_object.perception_id, write_id)
 
         record = self.get_by_perception_id(perceived_object.perception_id)
         if not record:
@@ -338,6 +346,75 @@ class DocumentStore:
 
     def add_batch(self, perceived_objects: list[PerceivedObject]) -> list[dict[str, Any]]:
         return [self.add(perceived_object) for perceived_object in perceived_objects]
+
+    def purge_source(self, source: str) -> dict[str, Any]:
+        """Remove all persisted versions for one source and return affected lineage ids."""
+        with closing(self._connect()) as connection:
+            cursor = connection.cursor()
+            cursor.execute(
+                """
+                SELECT perception_id, original_event_id
+                FROM perceived_object_versions
+                WHERE source = ?
+                """,
+                (source,),
+            )
+            rows = cursor.fetchall()
+            if not rows:
+                return {
+                    "source": source,
+                    "perception_ids": [],
+                    "original_event_ids": [],
+                    "deleted_versions": 0,
+                    "deleted_current": 0,
+                    "deleted_entities": 0,
+                    "deleted_write_logs": 0,
+                }
+
+            perception_ids = sorted({str(row["perception_id"]) for row in rows if row["perception_id"]})
+            original_event_ids = sorted({str(row["original_event_id"]) for row in rows if row["original_event_id"]})
+
+            perception_placeholders = ", ".join("?" for _ in perception_ids)
+            original_placeholders = ", ".join("?" for _ in original_event_ids)
+
+            cursor.execute(
+                f"DELETE FROM entities WHERE perception_id IN ({perception_placeholders})",
+                perception_ids,
+            )
+            deleted_entities = cursor.rowcount or 0
+
+            cursor.execute(
+                f"""
+                DELETE FROM memory_write_log
+                WHERE perception_id IN ({perception_placeholders})
+                   OR original_event_id IN ({original_placeholders})
+                """,
+                [*perception_ids, *original_event_ids],
+            )
+            deleted_write_logs = cursor.rowcount or 0
+
+            cursor.execute(
+                f"DELETE FROM perceived_object_current WHERE original_event_id IN ({original_placeholders})",
+                original_event_ids,
+            )
+            deleted_current = cursor.rowcount or 0
+
+            cursor.execute(
+                "DELETE FROM perceived_object_versions WHERE source = ?",
+                (source,),
+            )
+            deleted_versions = cursor.rowcount or 0
+            connection.commit()
+
+        return {
+            "source": source,
+            "perception_ids": perception_ids,
+            "original_event_ids": original_event_ids,
+            "deleted_versions": deleted_versions,
+            "deleted_current": deleted_current,
+            "deleted_entities": deleted_entities,
+            "deleted_write_logs": deleted_write_logs,
+        }
 
     def get_by_perception_id(self, perception_id: str) -> dict[str, Any] | None:
         """Return one stored snapshot by its immutable perception identifier."""

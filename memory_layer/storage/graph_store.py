@@ -156,6 +156,18 @@ class GraphStore:
             self.projection_index["current_by_original"].pop(original_event_id, None)
         self.projection_index["by_perception"].pop(perception_id, None)
 
+    def remove_projections(self, perception_ids: list[str]) -> int:
+        """Remove a batch of graph contributions keyed by perception id."""
+        count = 0
+        for perception_id in {item for item in perception_ids if item}:
+            if perception_id not in self.projection_index["by_perception"]:
+                continue
+            self._remove_contribution(perception_id)
+            count += 1
+        if count:
+            self._persist()
+        return count
+
     def _add_contribution(self, record: dict[str, Any]) -> None:
         """Apply one normalized projection record to the current graph view."""
         for entity in record.get("entities", []):

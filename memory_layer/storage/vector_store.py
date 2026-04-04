@@ -94,6 +94,14 @@ class VectorStore:
             self.records.pop(original_event_id, None)
             self._persist()
 
+    def remove_projections(self, original_event_ids: list[str]) -> int:
+        """Remove a batch of current vector projections by lineage key."""
+        count = 0
+        for original_event_id in {item for item in original_event_ids if item}:
+            self.remove_projection(original_event_id)
+            count += 1
+        return count
+
     def apply_projection(self, record: dict[str, Any]) -> None:
         """Apply or remove a current projection based on version state flags."""
         embedding = record.get("embedding")

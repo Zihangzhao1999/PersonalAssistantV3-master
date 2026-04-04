@@ -17,6 +17,8 @@ if __package__ in {None, ""}:
     bootstrap_module.bootstrap_repo_imports(__file__, __package__)
 
 import unittest
+import sqlite3
+from unittest.mock import MagicMock, patch
 
 from common.constants import DATA_DIR
 from common.models import StructuredQuery
@@ -82,6 +84,63 @@ class DocumentStoreTests(unittest.TestCase):
         expired = self.store.structured_query(StructuredQuery(include_history=True, include_expired=True, limit=10))
         self.assertEqual(expired.total, 2)
         self.assertTrue(all(result["is_expired"] for result in expired.results))
+
+    def test_add_treats_duplicate_perception_id_integrity_error_as_existing_record(self):
+        sample = build_perceived_object(
+            perception_id="dup-perc",
+            original_event_id="evt-dup",
+            content_preview="Duplicate perception record",
+        )
+        cursor = MagicMock()
+        cursor.fetchone.side_effect = [None, None]
+
+        def execute_side_effect(query, params=()):
+            if "INSERT INTO perceived_object_versions" in query:
+                raise sqlite3.IntegrityError("UNIQUE constraint failed: perceived_object_versions.perception_id")
+            return None
+
+        cursor.execute.side_effect = execute_side_effect
+        connection = MagicMock()
+        connection.cursor.return_value = cursor
+        record = {"perception_id": "dup-perc", "original_event_id": "evt-dup", "version_number": 1}
+        write_log = {"write_id": "write-existing"}
+
+        with patch.object(self.store, "_connect", return_value=connection), patch.object(
+            self.store, "get_by_perception_id", return_value=record.copy()
+        ), patch.object(
+            self.store, "get_latest_write_log_for_perception", return_value=write_log
+        ):
+            result = self.store.add(sample)
+
+        self.assertTrue(result["already_exists"])
+        self.assertEqual(result["write_id"], "write-existing")
+        connection.commit.assert_not_called()
+
+    def test_purge_source_removes_only_selected_source_records(self):
+        gmail_object = build_perceived_object(
+            perception_id="gmail-1",
+            original_event_id="evt-gmail-1",
+            source_category="email",
+            content_preview="Promotional email snapshot",
+        )
+        gmail_object.source_event.source = "gmail"
+        rss_object = build_perceived_object(
+            perception_id="rss-1",
+            original_event_id="evt-rss-1",
+            source_category="network",
+            content_preview="RSS article snapshot",
+        )
+        rss_object.source_event.source = "rss"
+
+        self.store.add(gmail_object)
+        self.store.add(rss_object)
+
+        summary = self.store.purge_source("gmail")
+
+        self.assertEqual(summary["perception_ids"], ["gmail-1"])
+        self.assertEqual(summary["original_event_ids"], ["evt-gmail-1"])
+        self.assertEqual(self.store.get_by_perception_id("gmail-1"), None)
+        self.assertIsNotNone(self.store.get_by_perception_id("rss-1"))
 
 
 if __name__ == "__main__":

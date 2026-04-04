@@ -34,7 +34,12 @@ class PerceptionLayerService:
 
     def process_available(self) -> list[PerceivedObject]:
         """Consume queued events, transform them, and publish perceived objects downstream."""
-        return self._process_batch(self.consumer.consume_batch(block_ms=0))
+        outputs: list[PerceivedObject] = []
+        while True:
+            batch = self.consumer.consume_batch(block_ms=0)
+            if not batch:
+                return outputs
+            outputs.extend(self._process_batch(batch))
 
     def process_forever(self) -> None:
         """Continuously block on the input stream and publish perceived objects downstream."""

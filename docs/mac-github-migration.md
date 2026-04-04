@@ -87,6 +87,24 @@ secrets/gmail/credentials.json
 secrets/gmail/token.json
 ```
 
+For the full-featured stack, `secrets/agent-analysis.env` should continue to
+contain the keys that drive Gmail, Google Drive, Asana, RSS, and Qwen. At a
+minimum, confirm these are present before starting on the Mac:
+
+- `GMAIL_CLIENT_SECRET_FILE`
+- `GMAIL_TOKEN_FILE`
+- `GMAIL_QUERY`
+- `GOOGLE_DRIVE_CLIENT_SECRET_FILE`
+- `GOOGLE_DRIVE_TOKEN_FILE`
+- `GOOGLE_DRIVE_FOLDER_ID`
+- `ASANA_ACCESS_TOKEN`
+- `ASANA_PROJECT_GID`
+- `GMAIL_AUTO_TODO_ENABLED`
+- `GMAIL_AUTO_TODO_ASANA_PROJECT_NAME` or `GMAIL_AUTO_TODO_ASANA_PROJECT_GID`
+- `GMAIL_AUTO_TODO_QUERY`
+- `RSS_FEED_URLS`
+- `DASHSCOPE_API_KEY`
+
 Safe transfer options include AirDrop, `scp`, an encrypted drive, or a private
 password manager attachment.
 
@@ -146,3 +164,7 @@ Also check:
 
 The input log should show connector status lines for Gmail, Google Drive,
 Asana, and RSS.
+
+For the full-featured Mac setup, also confirm that the Gmail unread -> Asana
+worker is healthy in `./scripts/status_full_stack.sh`, and that the Task Center
+in the frontend can load the auto-created tasks after startup.

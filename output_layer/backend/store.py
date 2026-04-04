@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 
 from common.bus import get_bus
@@ -43,6 +44,7 @@ class OutputStore:
         self.slack_formatter = SlackFormatter()
         self.mobile_formatter = MobileFormatter()
         self.bus = get_bus()
+        self._io_lock = threading.RLock()
         self.paths = {
             "risks": self.base_dir / "risks.json",
             "tasks": self.base_dir / "tasks.json",
@@ -220,90 +222,99 @@ class OutputStore:
 
     def save_risks(self, payload: dict) -> None:
         """Persist the latest risk radar payload and trigger automatic distribution."""
-        self._save("risks", payload)
+        with self._io_lock:
+            self._save("risks", payload)
         self._auto_distribute("risks", payload)
 
     def save_tasks(self, payload: dict) -> None:
         """Persist task signals with a stable reminder summary and trigger distribution."""
         default = {"tasks": [], "reminder_summary": {"overdue": 0, "due_soon": 0, "high_priority": 0, "none": 0, "requires_attention": 0}}
         merged = default | payload
-        self._save("tasks", merged)
+        with self._io_lock:
+            self._save("tasks", merged)
         self._auto_distribute("tasks", merged)
 
     def save_briefing(self, payload: dict) -> None:
         """Append a new strategic briefing and distribute it through subscribed channels."""
-        existing = self._load("briefings", {"briefings": []})
-        briefing_payload = payload.get("briefing", payload)
-        existing["briefings"] = [briefing_payload] + existing.get("briefings", [])
-        self._save("briefings", existing)
+        with self._io_lock:
+            existing = self._load("briefings", {"briefings": []})
+            briefing_payload = payload.get("briefing", payload)
+            existing["briefings"] = [briefing_payload] + existing.get("briefings", [])
+            self._save("briefings", existing)
         self._auto_distribute("briefings", {"briefing": briefing_payload})
 
     def save_drafts(self, payload: dict) -> None:
         """Merge newly generated drafts without discarding existing review state."""
-        existing = self._load("drafts", {"drafts": []})
-        merged = {draft["draft_id"]: draft for draft in existing.get("drafts", []) if draft.get("draft_id")}
-        for incoming in payload.get("drafts", []):
-            draft_id = incoming.get("draft_id")
-            if not draft_id:
-                continue
-            preserved = merged.get(draft_id, {})
-            # Fresh reasoning output should not reset an operator's approval or send state.
-            if preserved.get("status") in {"approved", "sent", "send_failed"} and incoming.get("status", "pending_review") == "pending_review":
-                incoming = incoming | {
-                    "status": preserved.get("status"),
-                    "approved_at": preserved.get("approved_at"),
-                    "sent_at": preserved.get("sent_at"),
-                    "delivery_mode": preserved.get("delivery_mode", incoming.get("delivery_mode", "manual_review")),
-                    "last_error": preserved.get("last_error"),
-                    "attempted_at": preserved.get("attempted_at"),
-                    "delivered_at": preserved.get("delivered_at"),
-                    "recipient_summary": preserved.get("recipient_summary"),
-                    "retry_count": preserved.get("retry_count", 0),
-                    "last_delivery": preserved.get("last_delivery"),
-                }
-            merged[draft_id] = incoming
-        existing["drafts"] = list(merged.values())
-        self._save("drafts", existing)
+        with self._io_lock:
+            existing = self._load("drafts", {"drafts": []})
+            merged = {draft["draft_id"]: draft for draft in existing.get("drafts", []) if draft.get("draft_id")}
+            for incoming in payload.get("drafts", []):
+                draft_id = incoming.get("draft_id")
+                if not draft_id:
+                    continue
+                preserved = merged.get(draft_id, {})
+                # Fresh reasoning output should not reset an operator's approval or send state.
+                if preserved.get("status") in {"approved", "sent", "send_failed"} and incoming.get("status", "pending_review") == "pending_review":
+                    incoming = incoming | {
+                        "status": preserved.get("status"),
+                        "approved_at": preserved.get("approved_at"),
+                        "sent_at": preserved.get("sent_at"),
+                        "delivery_mode": preserved.get("delivery_mode", incoming.get("delivery_mode", "manual_review")),
+                        "last_error": preserved.get("last_error"),
+                        "attempted_at": preserved.get("attempted_at"),
+                        "delivered_at": preserved.get("delivered_at"),
+                        "recipient_summary": preserved.get("recipient_summary"),
+                        "retry_count": preserved.get("retry_count", 0),
+                        "last_delivery": preserved.get("last_delivery"),
+                    }
+                merged[draft_id] = incoming
+            existing["drafts"] = list(merged.values())
+            self._save("drafts", existing)
 
     def update_draft_status(self, draft_id: str, action: str) -> dict:
         """Apply one review or delivery action to a stored email draft."""
-        payload = self._load("drafts", {"drafts": []})
-        drafts = payload.get("drafts", [])
-        for index, draft in enumerate(drafts):
-            if draft.get("draft_id") != draft_id:
-                continue
-            if action == "approve":
-                draft["status"] = "approved"
-                draft["approved_at"] = utc_now().isoformat()
-                draft["last_error"] = None
-                self._record_notification("email_review", "approved", {"draft_id": draft_id})
-            elif action == "send":
-                if draft.get("requires_review", True) and draft.get("status") not in {"approved", "sent"}:
-                    raise ValueError("Draft must be approved before sending.")
-                draft = self._deliver_draft(draft, action="send")
-            elif action == "retry":
-                if draft.get("status") != "send_failed":
-                    raise ValueError("Only failed drafts can be retried.")
-                draft["retry_count"] = draft.get("retry_count", 0) + 1
-                draft = self._deliver_draft(draft, action="retry", retry=True)
-            else:
-                raise ValueError(f"Unsupported draft action: {action}")
-            drafts[index] = draft
-            self._save("drafts", payload)
-            return draft
+        with self._io_lock:
+            payload = self._load("drafts", {"drafts": []})
+            drafts = payload.get("drafts", [])
+            for index, draft in enumerate(drafts):
+                if draft.get("draft_id") != draft_id:
+                    continue
+                if action == "approve":
+                    draft["status"] = "approved"
+                    draft["approved_at"] = utc_now().isoformat()
+                    draft["last_error"] = None
+                    self._record_notification("email_review", "approved", {"draft_id": draft_id})
+                elif action == "send":
+                    if draft.get("requires_review", True) and draft.get("status") not in {"approved", "sent"}:
+                        raise ValueError("Draft must be approved before sending.")
+                    draft = self._deliver_draft(draft, action="send")
+                elif action == "retry":
+                    if draft.get("status") != "send_failed":
+                        raise ValueError("Only failed drafts can be retried.")
+                    draft["retry_count"] = draft.get("retry_count", 0) + 1
+                    draft = self._deliver_draft(draft, action="retry", retry=True)
+                else:
+                    raise ValueError(f"Unsupported draft action: {action}")
+                drafts[index] = draft
+                self._save("drafts", payload)
+                return draft
         raise KeyError(f"Draft not found: {draft_id}")
 
     def get_risks(self) -> dict:
-        return self._load("risks", {"total_risks": 0, "risks": [], "heatmap_rows": []})
+        with self._io_lock:
+            return self._load("risks", {"total_risks": 0, "risks": [], "heatmap_rows": []})
 
     def get_tasks(self) -> dict:
-        return self._load("tasks", {"tasks": [], "reminder_summary": {"overdue": 0, "due_soon": 0, "high_priority": 0, "none": 0, "requires_attention": 0}})
+        with self._io_lock:
+            return self._load("tasks", {"tasks": [], "reminder_summary": {"overdue": 0, "due_soon": 0, "high_priority": 0, "none": 0, "requires_attention": 0}})
 
     def get_briefings(self) -> dict:
-        return self._load("briefings", {"briefings": []})
+        with self._io_lock:
+            return self._load("briefings", {"briefings": []})
 
     def get_drafts(self) -> dict:
-        return self._load("drafts", {"drafts": []})
+        with self._io_lock:
+            return self._load("drafts", {"drafts": []})
 
     def save_feedback(self, payload: dict) -> dict:
         """Persist feedback locally and publish it for downstream learning consumers."""

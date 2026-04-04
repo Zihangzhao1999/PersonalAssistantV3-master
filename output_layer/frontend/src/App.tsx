@@ -8,6 +8,7 @@ import Briefings from "./pages/Briefings";
 import Search from "./pages/Search";
 import Settings from "./pages/Settings";
 import AppLayout from "./components/Layout";
+import { TaskCacheProvider } from "./contexts/TaskCacheContext";
 import { buildWebSocketUrl } from "./services/websocket";
 import { useOutputApiHealth } from "./hooks/useOutputApiHealth";
 import { useWebSocket } from "./hooks/useWebSocket";
@@ -61,7 +62,7 @@ export default function App() {
   if (page === "risks") {
     content = <Risks refreshToken={refreshToken} />;
   } else if (page === "tasks") {
-    content = <Tasks refreshToken={refreshToken} />;
+    content = <Tasks />;
   } else if (page === "briefings") {
     content = <Briefings refreshToken={refreshToken} />;
   } else if (page === "search") {
@@ -71,17 +72,19 @@ export default function App() {
   }
 
   return (
-    <AppLayout
-      currentPage={page}
-      onNavigate={goTo}
-      outputApiHealthy={apiHealthy}
-      outputApiError={apiError}
-      websocketConnected={connected}
-      latestChannel={latestMessage?.channel}
-    >
-      <div key={page} className="page-enter">
-        {content}
-      </div>
-    </AppLayout>
+    <TaskCacheProvider>
+      <AppLayout
+        currentPage={page}
+        onNavigate={goTo}
+        outputApiHealthy={apiHealthy}
+        outputApiError={apiError}
+        websocketConnected={connected}
+        latestChannel={latestMessage?.channel}
+      >
+        <div key={page} className="page-enter">
+          {content}
+        </div>
+      </AppLayout>
+    </TaskCacheProvider>
   );
 }

@@ -178,6 +178,40 @@ class LLMAdapter:
             ]
         )
 
+    def classify_gmail_for_asana(self, email_record: dict) -> dict:
+        payload = self._chat_json(
+            [
+                {
+                    "role": "system",
+                    "content": (
+                        "You classify unread enterprise emails for an automation that can create Asana tasks. "
+                        "Return strict JSON with keys classification, reason, summary, suggested_title, todo_items, due_hint. "
+                        "classification must be exactly one of: important_customer_requirement, important_meeting, ignore. "
+                        "Only classify as important_customer_requirement when the mail reflects a meaningful customer need or request. "
+                        "Only classify as important_meeting when the mail is clearly about an important meeting or invite. "
+                        "Do not invent missing dates or todo items. Use an empty string for due_hint when there is no clear date signal."
+                    ).strip(),
+                },
+                {
+                    "role": "user",
+                    "content": (
+                        f"From: {email_record.get('sender', '')}\n"
+                        f"To: {email_record.get('receiver', '')}\n"
+                        f"Subject: {email_record.get('subject', '')}\n"
+                        f"Timestamp: {email_record.get('timestamp', '')}\n"
+                        f"Thread ID: {email_record.get('thread_id', '')}\n\n"
+                        f"Body:\n{str(email_record.get('body', '') or '')[:6000]}"
+                    ),
+                },
+            ],
+            required_string_fields=["classification", "reason", "summary", "suggested_title", "due_hint"],
+            list_fields=["todo_items"],
+        )
+        classification = str(payload.get("classification", "")).strip().lower()
+        if classification not in {"important_customer_requirement", "important_meeting", "ignore"}:
+            raise QwenClientError(f"qwen payload has unsupported classification: {classification}")
+        return payload
+
     def _chat_json(self, messages: list[dict[str, str]], required_string_fields: list[str] | None = None, list_fields: list[str] | None = None) -> dict:
         raw = self.client.chat(messages)
         payload = self._parse_json_payload(raw)

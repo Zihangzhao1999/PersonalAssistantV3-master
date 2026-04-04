@@ -31,6 +31,14 @@ class GmailConnector(BaseConnector):
             return self._fetch_from_provider(provider, cursor)
         return list(self.config.get("messages", []))
 
+    def get_message_sender(self, message_id: str) -> str:
+        if self.provider is not None and hasattr(self.provider, "get_message_metadata"):
+            return self._sender_from_metadata(self.provider.get_message_metadata(message_id))
+        if self._has_api_config():
+            provider = self._build_provider()
+            return self._sender_from_metadata(provider.get_message_metadata(message_id))
+        raise ConnectorError("gmail provider does not support sender lookup")
+
     def _has_api_config(self) -> bool:
         return bool(self.config.get("client_secret_file") and self.config.get("token_file"))
 
@@ -81,6 +89,11 @@ class GmailConnector(BaseConnector):
             "timestamp": self._resolve_timestamp(headers.get("date"), payload.get("internalDate")),
             "thread_id": payload.get("threadId", ""),
         }
+
+    def _sender_from_metadata(self, payload: dict[str, Any]) -> str:
+        payload_body = payload.get("payload") or {}
+        headers = self._headers_map(payload_body.get("headers") or [])
+        return headers.get("from", "")
 
     def _headers_map(self, headers: list[dict[str, str]]) -> dict[str, str]:
         mapped: dict[str, str] = {}
@@ -153,6 +166,14 @@ class GmailConnector(BaseConnector):
 
 
 class GmailAPIProvider:
+    PRIMARY_LABEL = "CATEGORY_PERSONAL"
+    NON_PRIMARY_LABELS = {
+        "CATEGORY_PROMOTIONS",
+        "CATEGORY_SOCIAL",
+        "CATEGORY_UPDATES",
+        "CATEGORY_FORUMS",
+    }
+
     def __init__(self, service):
         self.service = service
 
@@ -230,3 +251,33 @@ class GmailAPIProvider:
             )
         except Exception as exc:
             raise ConnectorError(f"failed to fetch gmail message {message_id}: {exc}") from exc
+
+    def get_message_metadata(self, message_id: str) -> dict[str, Any]:
+        try:
+            return (
+                self.service.users()
+                .messages()
+                .get(userId="me", id=message_id, format="metadata")
+                .execute()
+            )
+        except Exception as exc:
+            raise ConnectorError(f"failed to fetch gmail message metadata {message_id}: {exc}") from exc
+
+    def get_message_label_ids(self, message_id: str) -> set[str]:
+        payload = self.get_message_metadata(message_id)
+        return {str(label).strip().upper() for label in (payload.get("labelIds") or [])}
+
+    def is_message_unread(self, message_id: str) -> bool:
+        return "UNREAD" in self.get_message_label_ids(message_id)
+
+    def is_message_primary(self, message_id: str) -> bool:
+        label_ids = self.get_message_label_ids(message_id)
+        if self.PRIMARY_LABEL in label_ids:
+            return True
+        if label_ids & self.NON_PRIMARY_LABELS:
+            return False
+        return False
+
+    def is_message_unread_and_primary(self, message_id: str) -> bool:
+        label_ids = self.get_message_label_ids(message_id)
+        return "UNREAD" in label_ids and self.PRIMARY_LABEL in label_ids

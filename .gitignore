@@ -12,7 +12,14 @@
 /output_layer/frontend/dist/
 /.venv/
 /__pycache__/
+__pycache__/
+*.pyc
+*.pyo
+.DS_Store
 /.coverage
 /perception_layer/data/fasttext/
 /perception_layer/data/models/
+/perception_layer/data/tmp/
 /.tmp-runtime-env-tests/
+.tmp-*/
+formal-stack-tests-*/

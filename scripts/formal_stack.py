@@ -31,13 +31,14 @@ if __package__ in {None, ""}:
     bootstrap_spec.loader.exec_module(bootstrap_module)
     bootstrap_module.bootstrap_repo_imports(__file__, __package__)
 
-from common.config import load_memory_layer_settings
+from common.config import load_gmail_auto_todo_settings, load_memory_layer_settings
 from common.constants import DATA_DIR
 from common.runtime_env import load_standard_env_defaults, repository_root
 
 REPO_ROOT = repository_root()
 LOG_DIR = DATA_DIR / "formal-runtime"
 FRONTEND_ROOT = REPO_ROOT / "output_layer" / "frontend"
+FRONTEND_DIST = FRONTEND_ROOT / "dist"
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_REDIS_PORT = 6379
 DEFAULT_REDIS_DB = 15
@@ -259,12 +260,28 @@ def start_workers() -> None:
 
 
 def start_frontend() -> None:
-    process = frontend_process()
-    if process.port is not None and is_port_listening(process.port):
-        print(f"Skipping {process.display_name}; port {process.port} is already listening.")
+    if is_port_listening(3000):
+        print("Skipping Frontend; port 3000 is already listening.")
         return
-    start_process(process, process_env())
-    print(f"Started {process.display_name}.")
+
+    attempted: list[ManagedProcess] = []
+    for process in frontend_start_candidates():
+        start_process(process, process_env())
+        print(f"Started {process.display_name}.")
+        if wait_for_http(DEFAULT_FRONTEND_URL, timeout_seconds=15):
+            return
+        attempted.append(process)
+        stop_process(process)
+        kill_processes_on_port(3000)
+        wait_for_ports_to_close((3000,), timeout_seconds=5)
+        if process.key == "frontend-dev":
+            print("Frontend dev server did not become reachable; falling back to static frontend.")
+
+    details = "\n".join(f"  {process.out_log}\n  {process.err_log}" for process in attempted)
+    raise RuntimeError(
+        "Frontend failed to become reachable on http://127.0.0.1:3000.\n"
+        f"Check logs:\n{details}"
+    )
 
 
 def stop_apis() -> None:
@@ -276,15 +293,19 @@ def stop_apis() -> None:
 
 
 def stop_workers() -> None:
-    for process in worker_processes(discover_python()):
+    processes = worker_processes(discover_python())
+    for process in processes:
         stop_process(process)
-    for pid in find_pids_by_patterns(("memory_layer.main_writer", "reasoning_layer.main_event")):
+    patterns = tuple(pattern for process in processes for pattern in process.command_patterns)
+    for pid in find_pids_by_patterns(patterns):
         terminate_pid(pid)
-    wait_for_patterns_to_stop(("memory_layer.main_writer", "reasoning_layer.main_event"), timeout_seconds=10)
+    if patterns:
+        wait_for_patterns_to_stop(patterns, timeout_seconds=10)
 
 
 def stop_frontend() -> None:
-    stop_process(frontend_process())
+    for process in frontend_known_processes():
+        stop_process(process)
     kill_processes_on_port(3000)
     wait_for_ports_to_close((3000,), timeout_seconds=10)
 
@@ -343,21 +364,21 @@ def wait_for_frontend() -> None:
 def print_status(return_exit_code: bool = False) -> int:
     python = discover_python()
     worker_process_list = worker_processes(python)
-    memory_worker_ok, memory_worker_detail, _ = worker_runtime_status(worker_process_list[0])
-    reasoning_worker_ok, reasoning_worker_detail, _ = worker_runtime_status(worker_process_list[1])
     statuses = [
         ("redis", f"tcp:{DEFAULT_REDIS_PORT}", is_port_listening(DEFAULT_REDIS_PORT), redis_process(discover_redis_server())),
         ("memory", "http://127.0.0.1:8000/health", http_is_ok("http://127.0.0.1:8000/health"), api_processes(python)[0]),
         ("reasoning", "http://127.0.0.1:8001/health", http_is_ok("http://127.0.0.1:8001/health"), api_processes(python)[1]),
         ("output", "http://127.0.0.1:8002/health", http_is_ok("http://127.0.0.1:8002/health"), api_processes(python)[2]),
         ("frontend", DEFAULT_FRONTEND_URL, http_is_ok(DEFAULT_FRONTEND_URL), frontend_process()),
-        ("memory-writer", "worker", memory_worker_ok, worker_process_list[0], memory_worker_detail),
-        ("reasoning-event", "worker", reasoning_worker_ok, worker_process_list[1], reasoning_worker_detail),
     ]
+    for process in worker_process_list:
+        worker_ok, worker_detail, _ = worker_runtime_status(process)
+        statuses.append((process.key, "worker", worker_ok, process, worker_detail))
 
     print(f"Repository root: {REPO_ROOT}")
     print(f"Runtime logs:    {LOG_DIR}")
     all_ok = True
+    critical_names = {"memory", "reasoning", "output", "frontend"} | {process.key for process in worker_process_list}
     for entry in statuses:
         if len(entry) == 4:
             name, target, ok, process = entry
@@ -370,7 +391,7 @@ def print_status(return_exit_code: bool = False) -> int:
         print(f"        {process.err_log}")
         if detail:
             print(f"  detail: {detail}")
-        if not ok and name in {"memory", "reasoning", "output", "frontend", "memory-writer", "reasoning-event"}:
+        if not ok and name in critical_names:
             all_ok = False
     for label, stream, group in backlog_targets():
         lag = redis_stream_group_lag(stream, group)
@@ -433,7 +454,7 @@ def api_processes(python: str) -> list[ManagedProcess]:
 
 
 def worker_processes(python: str) -> list[ManagedProcess]:
-    return [
+    processes = [
         ManagedProcess(
             key="memory-writer",
             display_name="Memory Writer",
@@ -453,9 +474,65 @@ def worker_processes(python: str) -> list[ManagedProcess]:
             command_patterns=("reasoning_layer.main_event",),
         ),
     ]
+    if load_gmail_auto_todo_settings().enabled:
+        processes.append(
+            ManagedProcess(
+                key="gmail-auto-todo",
+                display_name="Gmail Auto Todo",
+                argv=[python, "-m", "reasoning_layer.main_gmail_asana"],
+                cwd=REPO_ROOT,
+                out_log=LOG_DIR / "gmail-auto-todo.out.log",
+                err_log=LOG_DIR / "gmail-auto-todo.err.log",
+                command_patterns=("reasoning_layer.main_gmail_asana",),
+            )
+        )
+    return processes
 
 
 def frontend_process() -> ManagedProcess:
+    processes = frontend_known_processes()
+    for process in processes:
+        if read_pid(process) is not None:
+            return process
+    if os.name == "nt":
+        static_process = next((process for process in processes if process.key == "frontend-static"), None)
+        if static_process is not None:
+            return static_process
+    if processes:
+        return processes[0]
+    raise RuntimeError(
+        "Unable to configure a frontend process. Install frontend dependencies or build the static frontend bundle."
+    )
+
+
+def frontend_known_processes() -> list[ManagedProcess]:
+    processes: list[ManagedProcess] = []
+    try:
+        processes.append(frontend_dev_process())
+    except RuntimeError:
+        pass
+    if frontend_dist_ready():
+        processes.append(frontend_static_process(discover_python()))
+    return processes
+
+
+def frontend_start_candidates() -> list[ManagedProcess]:
+    processes = frontend_known_processes()
+    dev_process = next((process for process in processes if process.key == "frontend-dev"), None)
+    static_process = next((process for process in processes if process.key == "frontend-static"), None)
+    ordered: list[ManagedProcess] = []
+    if dev_process is not None:
+        ordered.append(dev_process)
+    if static_process is not None:
+        ordered.append(static_process)
+    if ordered:
+        return ordered
+    raise RuntimeError(
+        "Unable to configure a frontend process. Run npm install in output_layer/frontend or build the static frontend bundle."
+    )
+
+
+def frontend_dev_process() -> ManagedProcess:
     return ManagedProcess(
         key="frontend-dev",
         display_name="Frontend Dev Server",
@@ -466,6 +543,32 @@ def frontend_process() -> ManagedProcess:
         port=3000,
         health_url=DEFAULT_FRONTEND_URL,
     )
+
+
+def frontend_static_process(python: str) -> ManagedProcess:
+    return ManagedProcess(
+        key="frontend-static",
+        display_name="Frontend Static Server",
+        argv=[
+            python,
+            "-m",
+            "http.server",
+            "3000",
+            "--bind",
+            DEFAULT_HOST,
+            "--directory",
+            str(FRONTEND_DIST),
+        ],
+        cwd=FRONTEND_ROOT,
+        out_log=LOG_DIR / "frontend-static.out.log",
+        err_log=LOG_DIR / "frontend-static.err.log",
+        port=3000,
+        health_url=DEFAULT_FRONTEND_URL,
+    )
+
+
+def frontend_dist_ready() -> bool:
+    return (FRONTEND_DIST / "index.html").exists()
 
 
 def redis_process(redis_server: str | None) -> ManagedProcess:
@@ -996,17 +1099,26 @@ def terminate_pid(pid: int) -> None:
 
 
 def pid_exists(pid: int) -> bool:
+    if pid <= 0:
+        return False
     if os.name == "nt":
         result = subprocess.run(
-            ["tasklist", "/FI", f"PID eq {pid}"],
-            capture_output=True,
+            [
+                "powershell.exe",
+                "-NoProfile",
+                "-Command",
+                f"$p = Get-Process -Id {pid} -ErrorAction SilentlyContinue; if ($p) {{ exit 0 }} else {{ exit 1 }}",
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
             check=False,
         )
-        stdout = decode_local_cli_output(result.stdout)
-        return result.returncode == 0 and str(pid) in stdout
+        return result.returncode == 0
     try:
         os.kill(pid, 0)
-    except OSError:
+    except PermissionError:
+        return True
+    except (OSError, SystemError):
         return False
     return True
 

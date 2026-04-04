@@ -3,18 +3,20 @@ import { Col, Row, Typography } from "antd";
 import BriefingReader from "../components/BriefingReader";
 import RiskRadar from "../components/RiskRadar";
 import TaskCenter from "../components/TaskCenter";
-import { BriefingPayload, getBriefings, getRisks, getTasks, RiskPayload, TaskPayload } from "../services/api";
+import { BriefingPayload, getBriefings, getRisks, RiskPayload } from "../services/api";
+import { useSharedTaskPayload } from "../contexts/TaskCacheContext";
 import { useApiResource } from "../hooks/useApiResource";
 
 export default function Dashboard({ refreshToken }: { refreshToken: number }) {
+  const [includeCompleted, setIncludeCompleted] = React.useState(false);
   const risks = useApiResource<RiskPayload>(() => getRisks(), [refreshToken]);
-  const tasks = useApiResource<TaskPayload>(() => getTasks(), [refreshToken]);
+  const tasks = useSharedTaskPayload(includeCompleted);
   const briefings = useApiResource<BriefingPayload>(() => getBriefings(), [refreshToken]);
 
   const totalRisks = risks.data?.total_risks || 0;
   const highRisks = risks.data?.high_risk_count || 0;
-  const taskCount = tasks.data?.tasks.length || 0;
-  const dueSoon = tasks.data?.reminder_summary.due_soon || 0;
+  const taskCount = tasks.payload?.tasks.length || 0;
+  const dueSoon = tasks.payload?.reminder_summary.due_soon || 0;
   const briefingCount = briefings.data?.briefings.length || 0;
 
   return (
@@ -54,9 +56,11 @@ export default function Dashboard({ refreshToken }: { refreshToken: number }) {
         </Col>
         <Col xs={24} xl={11}>
           <TaskCenter
-            payload={tasks.data}
-            loading={tasks.status === "loading"}
-            error={tasks.status === "error" ? tasks.error : ""}
+            payload={tasks.payload}
+            loading={tasks.loading}
+            error={tasks.error}
+            includeCompleted={includeCompleted}
+            onIncludeCompletedChange={setIncludeCompleted}
           />
         </Col>
         <Col span={24}>

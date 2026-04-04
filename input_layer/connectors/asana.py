@@ -122,9 +122,94 @@ class AsanaAPIProvider:
     def get_project(self, project_gid: str) -> dict[str, Any]:
         payload = self._request_json(
             f"/projects/{project_gid}",
-            {"opt_fields": "gid,name,owner.gid,owner.name,owner.email"},
+            {"opt_fields": "gid,name,owner.gid,owner.name,owner.email,workspace.gid,workspace.name"},
         )
         return payload.get("data", {})
+
+    def list_project_custom_field_settings(self, project_gid: str) -> list[dict[str, Any]]:
+        settings: list[dict[str, Any]] = []
+        next_cursor: str | None = None
+        while True:
+            params: dict[str, Any] = {
+                "limit": 100,
+                "opt_fields": (
+                    "gid,is_important,"
+                    "custom_field.gid,custom_field.name,custom_field.resource_subtype,"
+                    "custom_field.type,custom_field.workspace.gid,custom_field.workspace.name"
+                ),
+            }
+            if next_cursor:
+                params["offset"] = next_cursor
+            payload = self._request_json(f"/projects/{project_gid}/custom_field_settings", params)
+            settings.extend(payload.get("data", []))
+            next_page = payload.get("next_page") or {}
+            next_cursor = next_page.get("offset")
+            if not next_cursor:
+                return settings
+
+    def create_text_custom_field(self, *, workspace_gid: str, field_name: str) -> dict[str, Any]:
+        payload = self._request_json(
+            "/custom_fields",
+            method="POST",
+            data={
+                "data": {
+                    "name": field_name,
+                    "resource_subtype": "text",
+                    "workspace": workspace_gid,
+                }
+            },
+        )
+        return payload.get("data", {})
+
+    def add_custom_field_to_project(self, *, project_gid: str, custom_field_gid: str) -> dict[str, Any]:
+        payload = self._request_json(
+            f"/projects/{project_gid}/addCustomFieldSetting",
+            method="POST",
+            data={"data": {"custom_field": custom_field_gid}},
+        )
+        return payload.get("data", {})
+
+    def update_task_custom_field_text_value(self, *, task_gid: str, field_gid: str, value: str) -> dict[str, Any]:
+        payload = self._request_json(
+            f"/tasks/{task_gid}",
+            method="PUT",
+            data={"data": {"custom_fields": {field_gid: value}}},
+        )
+        return payload.get("data", {})
+
+    def list_workspaces(self) -> list[dict[str, Any]]:
+        workspaces: list[dict[str, Any]] = []
+        next_cursor: str | None = None
+        while True:
+            params: dict[str, Any] = {
+                "limit": 100,
+                "opt_fields": "gid,name",
+            }
+            if next_cursor:
+                params["offset"] = next_cursor
+            payload = self._request_json("/workspaces", params)
+            workspaces.extend(payload.get("data", []))
+            next_page = payload.get("next_page") or {}
+            next_cursor = next_page.get("offset")
+            if not next_cursor:
+                return workspaces
+
+    def list_workspace_projects(self, workspace_gid: str) -> list[dict[str, Any]]:
+        projects: list[dict[str, Any]] = []
+        next_cursor: str | None = None
+        while True:
+            params: dict[str, Any] = {
+                "limit": 100,
+                "opt_fields": "gid,name,archived,workspace.gid,workspace.name",
+            }
+            if next_cursor:
+                params["offset"] = next_cursor
+            payload = self._request_json(f"/workspaces/{workspace_gid}/projects", params)
+            projects.extend(payload.get("data", []))
+            next_page = payload.get("next_page") or {}
+            next_cursor = next_page.get("offset")
+            if not next_cursor:
+                return projects
 
     def list_project_task_refs(self, project_gid: str, cursor: str | None, limit: int) -> tuple[list[dict[str, Any]], str | None]:
         params = {
@@ -144,23 +229,38 @@ class AsanaAPIProvider:
                 "opt_fields": (
                     "gid,name,notes,permalink_url,completed,due_on,created_at,modified_at,"
                     "assignee.gid,assignee.name,assignee.email,"
-                    "memberships.project.gid,memberships.project.name"
+                    "memberships.project.gid,memberships.project.name,"
+                    "custom_fields.gid,custom_fields.name,custom_fields.resource_subtype,"
+                    "custom_fields.type,custom_fields.display_value,custom_fields.text_value"
                 )
             },
         )
         return payload.get("data", {})
 
-    def _request_json(self, path: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+    def _request_json(
+        self,
+        path: str,
+        params: dict[str, Any] | None = None,
+        *,
+        method: str = "GET",
+        data: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         query = ""
         if params:
             query = "?" + parse.urlencode(params)
+        payload = None
+        headers = {
+            "Authorization": f"Bearer {self.access_token}",
+            "Accept": "application/json",
+        }
+        if data is not None:
+            payload = json.dumps(data).encode("utf-8")
+            headers["Content-Type"] = "application/json"
         req = request.Request(
             AsanaConnector.API_BASE_URL + path + query,
-            headers={
-                "Authorization": f"Bearer {self.access_token}",
-                "Accept": "application/json",
-            },
-            method="GET",
+            data=payload,
+            headers=headers,
+            method=method,
         )
         try:
             with request.urlopen(req, timeout=self.timeout_seconds) as response:

@@ -55,15 +55,157 @@ Important environment values in `secrets/agent-analysis.env`:
 
 - `GMAIL_CLIENT_SECRET_FILE=gmail/credentials.json`
 - `GMAIL_TOKEN_FILE=gmail/token.json`
+- `GMAIL_QUERY=in:inbox category:primary`
 - `GOOGLE_DRIVE_CLIENT_SECRET_FILE=gmail/credentials.json`
 - `GOOGLE_DRIVE_TOKEN_FILE=gmail/token.json`
 - `GOOGLE_DRIVE_FOLDER_ID=...`
 - `ASANA_ACCESS_TOKEN=...`
 - `ASANA_PROJECT_GID=...`
+- `GMAIL_AUTO_TODO_ASANA_PROJECT_GID=...`
+- `GMAIL_AUTO_TODO_ASANA_PROJECT_NAME=...`
+- `GMAIL_AUTO_TODO_ENABLED=false`
+- `GMAIL_AUTO_TODO_INTERVAL_MINUTES=30`
+- `GMAIL_AUTO_TODO_QUERY=in:inbox category:primary is:unread`
+- `GMAIL_AUTO_TODO_MAX_RESULTS=20`
 - `RSS_FEED_URLS=https://...,...`
 - `DASHSCOPE_API_KEY=...`
 
 Paths inside `agent-analysis.env` may be relative to the `secrets/` directory.
+
+### Optional Gmail unread -> Asana automation
+
+If you want Skylar to poll unread Gmail every 30 minutes and create Asana tasks
+for important customer requirements or important meetings, enable:
+
+```text
+GMAIL_AUTO_TODO_ENABLED=true
+```
+
+The worker keeps Gmail messages unread, classifies with Qwen plus rule fallback,
+and writes into the configured `ASANA_PROJECT_GID` project with `gmail_message_id`
+as the idempotency key. The automation now checks both the local
+`data/gmail_auto_todo.db` state and the target Asana project for an existing task
+whose notes already contain the same `Gmail message_id`, so reruns recover the
+existing task instead of creating a duplicate.
+
+New and recovered Gmail auto-todo tasks also sync an Asana text custom field
+named `Sender`. Skylar writes the sender's display name when Gmail provides one,
+and falls back to the sender email address when it does not. The original `From:`
+line stays in the task notes for traceability.
+
+By default, both Gmail ingestion and Gmail unread -> Asana automation only read
+messages from the Gmail `Primary` inbox category. Promotions, social, updates,
+and forum mail are excluded unless you explicitly override `GMAIL_QUERY` or
+`GMAIL_AUTO_TODO_QUERY`.
+
+The Output UI Task Center now shows only the Gmail unread -> Asana automation
+tasks that Skylar created itself, and only while the source Gmail message is
+still unread and still in the `Primary` category. By default it hides completed
+tasks, and the Tasks page can switch between open-only and all automation tasks.
+
+If you want the Gmail unread -> Asana automation to write into a different
+project than the default `ASANA_PROJECT_GID`, set:
+
+```text
+GMAIL_AUTO_TODO_ASANA_PROJECT_GID=<PROJECT_GID>
+```
+
+This override only affects the Gmail unread -> Asana automation path.
+
+If you prefer naming the project instead of hard-coding a gid, set:
+
+```text
+GMAIL_AUTO_TODO_ASANA_PROJECT_NAME=Skylar Launch Plan
+```
+
+Project-name resolution is exact after trimming whitespace and ignoring case.
+Only active projects are considered. If multiple active projects share the same
+name, the worker stops and asks you to switch to an explicit gid.
+
+For a one-time smoke test of the same Gmail unread -> Asana logic, use:
+
+```powershell
+python input_layer/scripts/gmail_asana_live_smoke.py
+```
+
+That default mode is a dry run: it previews candidate tasks without writing to
+Asana or `data/gmail_auto_todo.db`.
+
+To perform a real write into the configured `ASANA_PROJECT_GID`, run:
+
+```powershell
+python input_layer/scripts/gmail_asana_live_smoke.py --live-write
+```
+
+To write into a different Asana project for this smoke run only, pass an
+explicit project gid:
+
+```powershell
+python input_layer/scripts/gmail_asana_live_smoke.py --live-write --asana-project-gid <PROJECT_GID>
+```
+
+Or resolve the target project by exact name for this one smoke run:
+
+```powershell
+python input_layer/scripts/gmail_asana_live_smoke.py --live-write --asana-project-name "Skylar Launch Plan"
+```
+
+The script keeps Gmail messages unread in both modes. Add `--json` if you want
+structured output for validation or logging. The `--asana-project-gid` and
+`--asana-project-name` overrides only affect this one smoke script execution and
+do not change the long-running worker default project.
+
+If you previously ingested promotional mail and want to rebuild only Gmail data
+against the stricter `Primary` query, run:
+
+```powershell
+python .\scripts\rebuild_gmail_primary.py
+```
+
+That maintenance script stops the local stack, deletes Gmail-only input and
+memory data, clears the cached briefing/risk files, prunes non-Primary Gmail
+auto-todo mappings, restarts the stack, and replays one Gmail-only sync pass.
+
+If you want to backfill the `Sender` custom field onto existing Gmail auto-todo
+tasks in the current target project, run:
+
+```powershell
+python .\scripts\backfill_gmail_auto_todo_sender.py
+```
+
+The backfill only touches tasks whose notes already contain `Gmail message_id:`.
+It prefers the existing `From:` line in the task notes and falls back to Gmail
+metadata if the notes do not contain a sender line.
+
+For the long-running worker or full-stack launchers, use an environment override:
+
+Windows:
+
+```powershell
+$env:GMAIL_AUTO_TODO_ASANA_PROJECT_GID='121234567890'
+.\scripts\start_full_stack.ps1
+```
+
+Or by exact project name:
+
+```powershell
+$env:GMAIL_AUTO_TODO_ASANA_PROJECT_NAME='Skylar Launch Plan'
+.\scripts\start_full_stack.ps1
+```
+
+macOS:
+
+```bash
+export GMAIL_AUTO_TODO_ASANA_PROJECT_GID=121234567890
+./scripts/start_full_stack.sh
+```
+
+Or by exact project name:
+
+```bash
+export GMAIL_AUTO_TODO_ASANA_PROJECT_NAME='Skylar Launch Plan'
+./scripts/start_full_stack.sh
+```
 
 ## Running the Input Layer
 
@@ -128,6 +270,9 @@ conda activate agentdemo
 .\scripts\start_full_stack.ps1
 ```
 
+On Windows, `.\scripts\start_full_stack.ps1` opens the default browser to
+`http://127.0.0.1:3000/` after the stack starts successfully.
+
 Useful Windows helpers:
 
 - `.\scripts\stop_full_stack.ps1`
@@ -167,6 +312,10 @@ All of the platform wrappers delegate to the same cross-platform entrypoint:
 ```text
 python scripts/formal_stack.py start|stop|restart|status
 ```
+
+`python scripts/formal_stack.py start` remains a pure CLI entrypoint and does
+not open the browser automatically. Direct frontend development commands such as
+`npm run dev` also keep the normal Vite terminal interaction.
 
 ## Move to GitHub and macOS
 

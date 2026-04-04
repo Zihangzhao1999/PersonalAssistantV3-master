@@ -173,6 +173,16 @@ def _append_event_log(event) -> None:
         handle.write(payload + "\n")
 
 
+def _log_gmail_query() -> None:
+    """Emit the effective Gmail query once at startup so runtime overrides are visible."""
+    gmail_settings = load_gmail_settings()
+    if not gmail_settings.is_configured:
+        return
+    line = f"input_layer gmail_query={gmail_settings.query!r} max_results={gmail_settings.max_results}"
+    print(line)
+    _append_runtime_log(line)
+
+
 def _run_sync_cycle(service: InputLayerService, cycle_number: int) -> int:
     """Execute a single sync cycle and emit summaries, events, and errors."""
     cycle_start = utc_now()
@@ -207,6 +217,7 @@ def main(argv: list[str] | None = None) -> None:
     args = _parse_args(argv)
     _warn_if_conda_python_is_not_active()
     load_standard_env_defaults()
+    _log_gmail_query()
     settings = get_input_layer_config().settings
     service = build_default_service()
     cycle_number = 0

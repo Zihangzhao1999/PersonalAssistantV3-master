@@ -1,16 +1,18 @@
 import React from "react";
 import TaskCenter from "../components/TaskCenter";
-import { getTasks, TaskPayload } from "../services/api";
-import { useApiResource } from "../hooks/useApiResource";
+import { useSharedTaskPayload } from "../contexts/TaskCacheContext";
 
-export default function Tasks({ refreshToken }: { refreshToken: number }) {
-  const payload = useApiResource<TaskPayload>(() => getTasks(), [refreshToken]);
+export default function Tasks() {
+  const [includeCompleted, setIncludeCompleted] = React.useState(false);
+  const payload = useSharedTaskPayload(includeCompleted);
 
   return (
     <TaskCenter
-      payload={payload.data}
-      loading={payload.status === "loading"}
-      error={payload.status === "error" ? payload.error : ""}
+      payload={payload.payload}
+      loading={payload.loading}
+      error={payload.error}
+      includeCompleted={includeCompleted}
+      onIncludeCompletedChange={setIncludeCompleted}
     />
   );
 }

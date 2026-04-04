@@ -12,6 +12,7 @@ from common.config import load_output_layer_settings
 from common.http import read_json_request, write_json_response, write_text_response
 from output_layer.backend.api.auth import authenticate, bearer_token_from_headers, issue_token
 from output_layer.backend.api.search import search_memory
+from output_layer.backend.auto_todo_tasks import AutoTodoTaskViewError, AutoTodoTaskViewService
 from output_layer.backend.distributors.websocket_manager import WebSocketManager
 from output_layer.backend.feedback.collector import FeedbackCollector
 from output_layer.backend.memory_client import MemoryClientError, MemorySearchClient
@@ -43,14 +44,21 @@ def _search_or_raise(search_backend, keywords: list[str] | None) -> dict:
     return search_memory(search_backend, keywords)
 
 
+def _query_flag(parsed_query: str, key: str) -> bool:
+    value = parse_qs(parsed_query).get(key, ["false"])[0]
+    return value.strip().lower() in {"1", "true", "yes", "on"}
+
+
 def create_handler(
     collector: OutputCollectorService,
     search_backend: object | None = None,
     reasoning_client: ReasoningClient | None = None,
+    task_view_service: AutoTodoTaskViewService | None = None,
 ):
     """Build the standard-library HTTP handler used as the fallback backend runtime."""
     search_backend = search_backend or MemorySearchClient()
     reasoning_client = reasoning_client or ReasoningClient()
+    task_view_service = task_view_service or AutoTodoTaskViewService()
     settings = load_output_layer_settings()
 
     class OutputHandler(BaseHTTPRequestHandler):
@@ -63,7 +71,7 @@ def create_handler(
 
         def _refresh(self):
             """Drain any waiting output messages before serving a synchronous request."""
-            collector.process_available()
+            collector.refresh_for_request()
 
         def _auth(self, required: bool = False) -> dict | None:
             """Apply optional authentication based on the configured runtime policy."""
@@ -92,7 +100,14 @@ def create_handler(
                 write_json_response(self, collector.store.get_risks())
                 return
             if parsed.path == "/api/tasks":
-                write_json_response(self, collector.store.get_tasks())
+                try:
+                    payload = task_view_service.get_tasks_payload(
+                        include_completed=_query_flag(parsed.query, "include_completed")
+                    )
+                except AutoTodoTaskViewError as exc:
+                    write_json_response(self, {"error": str(exc)}, HTTPStatus.SERVICE_UNAVAILABLE)
+                    return
+                write_json_response(self, payload)
                 return
             if parsed.path == "/api/briefings":
                 write_json_response(self, collector.store.get_briefings())
@@ -270,6 +285,7 @@ def create_fastapi_app(
     search_backend: object | None = None,
     websocket_manager: WebSocketManager | None = None,
     reasoning_client: ReasoningClient | None = None,
+    task_view_service: AutoTodoTaskViewService | None = None,
 ):
     """Create the formal FastAPI application with background consumers and WebSocket support."""
     if FastAPI is None:
@@ -278,6 +294,7 @@ def create_fastapi_app(
     search_backend = search_backend or MemorySearchClient()
     websocket_manager = websocket_manager or WebSocketManager()
     reasoning_client = reasoning_client or ReasoningClient()
+    task_view_service = task_view_service or AutoTodoTaskViewService()
     feedback_collector = FeedbackCollector(
         storage=collector.store.feedback_storage,
         reasoning_client=reasoning_client,
@@ -317,38 +334,41 @@ def create_fastapi_app(
 
     @app.get("/health")
     def health():
-        collector.process_available()
+        collector.refresh_for_request()
         return {"status": "ok", "service": "output_layer"}
 
     @app.get("/api/risks")
     def risks():
-        collector.process_available()
+        collector.refresh_for_request()
         return collector.store.get_risks()
 
     @app.get("/api/tasks")
-    def tasks():
-        collector.process_available()
-        return collector.store.get_tasks()
+    def tasks(include_completed: bool = False):
+        collector.refresh_for_request()
+        try:
+            return task_view_service.get_tasks_payload(include_completed=include_completed)
+        except AutoTodoTaskViewError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
 
     @app.get("/api/briefings")
     def briefings():
-        collector.process_available()
+        collector.refresh_for_request()
         return collector.store.get_briefings()
 
     @app.get("/api/email-drafts")
     def drafts():
-        collector.process_available()
+        collector.refresh_for_request()
         return collector.store.get_drafts()
 
     @app.get("/api/notifications")
     def notifications(request: FastAPIRequest):
         require_auth(request)
-        collector.process_available()
+        collector.refresh_for_request()
         return collector.store.get_notifications()
 
     @app.get("/api/search")
     def search(q: str = ""):
-        collector.process_available()
+        collector.refresh_for_request()
         keywords = [q] if q else None
         try:
             return _search_or_raise(search_backend, keywords)

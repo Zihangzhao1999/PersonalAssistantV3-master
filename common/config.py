@@ -78,10 +78,22 @@ class AsanaSettings:
     project_gid: str | None
     max_results: int
     request_timeout_seconds: int
+    project_name: str | None = None
 
     @property
     def is_configured(self) -> bool:
         return bool(self.access_token and self.project_gid)
+
+
+@dataclass(frozen=True)
+class GmailAutoTodoSettings:
+    enabled: bool
+    interval_minutes: int
+    query: str
+    max_results: int
+    assignee: str | None
+    database_path: str
+    ignore_ttl_hours: int
 
 
 @dataclass(frozen=True)
@@ -235,7 +247,7 @@ def load_gmail_settings() -> GmailSettings:
     return GmailSettings(
         client_secret_file=os.getenv("GMAIL_CLIENT_SECRET_FILE"),
         token_file=os.getenv("GMAIL_TOKEN_FILE"),
-        query=os.getenv("GMAIL_QUERY", "in:inbox"),
+        query=os.getenv("GMAIL_QUERY", "in:inbox category:primary"),
         max_results=_env_int("GMAIL_MAX_RESULTS", 20),
     )
 
@@ -247,6 +259,34 @@ def load_asana_settings() -> AsanaSettings:
         project_gid=os.getenv("ASANA_PROJECT_GID"),
         max_results=_env_int("ASANA_MAX_RESULTS", 50),
         request_timeout_seconds=_env_int("ASANA_REQUEST_TIMEOUT_SECONDS", 30),
+        project_name=None,
+    )
+
+
+def load_gmail_auto_todo_asana_settings() -> AsanaSettings:
+    """Load Asana settings for the Gmail auto-todo automation with project override support."""
+    explicit_project_name = os.getenv("GMAIL_AUTO_TODO_ASANA_PROJECT_NAME") or None
+    explicit_project_gid = os.getenv("GMAIL_AUTO_TODO_ASANA_PROJECT_GID") or None
+    return AsanaSettings(
+        access_token=os.getenv("ASANA_ACCESS_TOKEN"),
+        project_gid=explicit_project_gid or (None if explicit_project_name else os.getenv("ASANA_PROJECT_GID")),
+        max_results=_env_int("ASANA_MAX_RESULTS", 50),
+        request_timeout_seconds=_env_int("ASANA_REQUEST_TIMEOUT_SECONDS", 30),
+        project_name=explicit_project_name,
+    )
+
+
+def load_gmail_auto_todo_settings() -> GmailAutoTodoSettings:
+    """Load the Gmail unread-to-Asana automation settings."""
+    data_dir = os.getenv("APP_DATA_DIR", "data")
+    return GmailAutoTodoSettings(
+        enabled=_env_bool("GMAIL_AUTO_TODO_ENABLED", True), # Default to enabled for easier testing, but can be turned off with GMAIL_AUTO_TODO_ENABLED=false
+        interval_minutes=max(1, _env_int("GMAIL_AUTO_TODO_INTERVAL_MINUTES", 30)),
+        query=os.getenv("GMAIL_AUTO_TODO_QUERY", "in:inbox category:primary is:unread"),
+        max_results=max(1, _env_int("GMAIL_AUTO_TODO_MAX_RESULTS", 20)),
+        assignee=os.getenv("GMAIL_AUTO_TODO_ASSIGNEE") or None,
+        database_path=os.getenv("GMAIL_AUTO_TODO_DATABASE_PATH", os.path.join(data_dir, "gmail_auto_todo.db")),
+        ignore_ttl_hours=max(1, _env_int("GMAIL_AUTO_TODO_IGNORE_TTL_HOURS", 24)),
     )
 
 

@@ -32,7 +32,7 @@ from common.utils import stable_hash
 from input_layer.connectors.asana import AsanaConnector
 from input_layer.connectors.base import ConnectorError
 from input_layer.connectors.feishu import FeishuConnector
-from input_layer.connectors.gmail import GmailConnector
+from input_layer.connectors.gmail import GmailAPIProvider, GmailConnector
 from input_layer.connectors.google_drive import GoogleDriveConnector
 from input_layer.connectors.hubspot import HubSpotConnector
 from input_layer.connectors.jira import JiraConnector
@@ -81,6 +81,39 @@ class FakeGmailAPIProvider:
         if self.error:
             raise self.error
         return self.messages[message_id]
+
+
+class FakeGmailMetadataRequest:
+    def __init__(self, payload):
+        self.payload = payload
+
+    def execute(self):
+        return self.payload
+
+
+class FakeGmailMetadataMessages:
+    def __init__(self, payloads):
+        self.payloads = payloads
+
+    def get(self, *, userId, id, format):
+        del userId, format
+        return FakeGmailMetadataRequest(self.payloads[id])
+
+
+class FakeGmailMetadataUsers:
+    def __init__(self, payloads):
+        self.payloads = payloads
+
+    def messages(self):
+        return FakeGmailMetadataMessages(self.payloads)
+
+
+class FakeGmailMetadataService:
+    def __init__(self, payloads):
+        self.payloads = payloads
+
+    def users(self):
+        return FakeGmailMetadataUsers(self.payloads)
 
 
 class FakeAsanaAPIProvider:
@@ -311,6 +344,24 @@ class ConnectorTests(unittest.TestCase):
 
         with self.assertRaises(ConnectorError):
             GmailConnector(provider=FakeGmailAPIProvider(error=ConnectorError("gmail api returned 401"))).fetch_records()
+
+    def test_gmail_api_provider_detects_primary_and_unread_labels(self):
+        provider = GmailAPIProvider(
+            FakeGmailMetadataService(
+                {
+                    "msg-primary": {"labelIds": ["INBOX", "UNREAD", "CATEGORY_PERSONAL"]},
+                    "msg-promo": {"labelIds": ["INBOX", "UNREAD", "CATEGORY_PROMOTIONS"]},
+                    "msg-read": {"labelIds": ["INBOX", "CATEGORY_PERSONAL"]},
+                }
+            )
+        )
+
+        self.assertTrue(provider.is_message_primary("msg-primary"))
+        self.assertTrue(provider.is_message_unread("msg-primary"))
+        self.assertTrue(provider.is_message_unread_and_primary("msg-primary"))
+        self.assertFalse(provider.is_message_primary("msg-promo"))
+        self.assertFalse(provider.is_message_unread_and_primary("msg-promo"))
+        self.assertFalse(provider.is_message_unread_and_primary("msg-read"))
 
     def test_outlook_connector_normal_and_auth_failure(self):
         connector = OutlookConnector(messages=[SAMPLE_OUTLOOK_RECORD])
