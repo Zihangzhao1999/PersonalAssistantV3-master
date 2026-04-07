@@ -4,7 +4,7 @@ import os
 import unittest
 from unittest.mock import patch
 
-from common.config import load_gmail_auto_todo_settings, load_gmail_settings
+from common.config import load_gmail_auto_todo_asana_settings, load_gmail_auto_todo_settings, load_gmail_settings
 
 
 class GmailQueryConfigTests(unittest.TestCase):
@@ -31,6 +31,35 @@ class GmailQueryConfigTests(unittest.TestCase):
             settings = load_gmail_auto_todo_settings()
 
         self.assertEqual(settings.query, "in:inbox is:unread label:starred")
+
+    def test_gmail_auto_todo_asana_settings_require_project_name_and_do_not_fallback_to_default_gid(self):
+        with patch.dict(
+            os.environ,
+            {
+                "ASANA_ACCESS_TOKEN": "token",
+                "ASANA_PROJECT_GID": "default-project",
+            },
+            clear=True,
+        ):
+            settings = load_gmail_auto_todo_asana_settings()
+
+        self.assertIsNone(settings.project_gid)
+        self.assertIsNone(settings.project_name)
+
+    def test_gmail_auto_todo_asana_settings_use_project_name_when_present(self):
+        with patch.dict(
+            os.environ,
+            {
+                "ASANA_ACCESS_TOKEN": "token",
+                "ASANA_PROJECT_GID": "default-project",
+                "GMAIL_AUTO_TODO_ASANA_PROJECT_NAME": "Skylar Test",
+            },
+            clear=True,
+        ):
+            settings = load_gmail_auto_todo_asana_settings()
+
+        self.assertIsNone(settings.project_gid)
+        self.assertEqual(settings.project_name, "Skylar Test")
 
 
 if __name__ == "__main__":

@@ -300,6 +300,24 @@ class AutoTodoTaskViewServiceTests(unittest.TestCase):
         self.assertEqual(payload["tasks"][0]["asana_task_gid"], "asana-4")
         self.assertEqual(payload["tasks"][0]["due_status"], "high_priority")
 
+    def test_missing_project_name_raises_clear_configuration_error(self):
+        self.store.record_created("msg-created", "thread-1", "important_meeting", "asana-1")
+        provider = FakeAsanaProvider(tasks={})
+        service = self._service(
+            asana_settings=AsanaSettings(
+                access_token="token",
+                project_gid=None,
+                max_results=50,
+                request_timeout_seconds=30,
+                project_name=None,
+            ),
+            provider=provider,
+            gmail_provider=FakeGmailProvider({}),
+        )
+
+        with self.assertRaisesRegex(RuntimeError, "GMAIL_AUTO_TODO_ASANA_PROJECT_NAME"):
+            service.get_tasks_payload()
+
     def test_tasks_hide_when_source_gmail_message_is_read(self):
         self.store.record_created("msg-read", "thread-1", "important_meeting", "asana-5")
         provider = FakeAsanaProvider(

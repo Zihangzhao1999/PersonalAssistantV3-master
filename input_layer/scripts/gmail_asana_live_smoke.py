@@ -65,10 +65,6 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Maximum unread Gmail messages to inspect. Defaults to 20.",
     )
     parser.add_argument(
-        "--asana-project-gid",
-        help="Override ASANA_PROJECT_GID for this smoke run only.",
-    )
-    parser.add_argument(
         "--asana-project-name",
         help="Resolve and target an Asana project by exact name for this smoke run only.",
     )
@@ -85,7 +81,6 @@ def build_worker(
     query: str,
     max_results: int,
     live_write: bool,
-    asana_project_gid: str | None = None,
     asana_project_name: str | None = None,
 ) -> GmailAutoTodoWorker:
     settings = replace(
@@ -95,9 +90,7 @@ def build_worker(
         max_results=max(1, int(max_results)),
     )
     asana_settings = load_gmail_auto_todo_asana_settings()
-    if asana_project_gid:
-        asana_settings = replace(asana_settings, project_gid=asana_project_gid, project_name=asana_project_name)
-    elif asana_project_name:
+    if asana_project_name:
         asana_settings = replace(asana_settings, project_gid=None, project_name=asana_project_name)
 
     kwargs: dict[str, Any] = {
@@ -219,13 +212,15 @@ def main(argv: list[str] | None = None) -> int:
     load_standard_env_defaults()
     bootstrap_gmail_secrets()
 
-    worker = build_worker(
-        query=args.query,
-        max_results=args.max_results,
-        live_write=args.live_write,
-        asana_project_gid=args.asana_project_gid,
-        asana_project_name=args.asana_project_name,
-    )
+    try:
+        worker = build_worker(
+            query=args.query,
+            max_results=args.max_results,
+            live_write=args.live_write,
+            asana_project_name=args.asana_project_name,
+        )
+    except RuntimeError as exc:
+        raise SystemExit(f"Gmail -> Asana live smoke failed: {exc}") from exc
     if not worker.gmail_settings.is_configured:
         raise SystemExit(
             "Gmail OAuth files are not configured. Place credentials in secrets/gmail or set "
@@ -233,8 +228,8 @@ def main(argv: list[str] | None = None) -> int:
         )
     if args.live_write and not worker.asana_settings.is_configured:
         raise SystemExit(
-            "Asana PAT is not configured. Set ASANA_ACCESS_TOKEN and ASANA_PROJECT_GID first, "
-            "or pass --asana-project-gid for this smoke run."
+            "Asana live write requires ASANA_ACCESS_TOKEN and a resolvable "
+            "GMAIL_AUTO_TODO_ASANA_PROJECT_NAME, or pass --asana-project-name for this smoke run."
         )
 
     try:

@@ -128,6 +128,7 @@ class GmailAutoTodoWorkerTests(unittest.TestCase):
             project_gid="project",
             max_results=50,
             request_timeout_seconds=30,
+            project_name="Skylar Test",
         )
 
     def _store(self) -> GmailAutoTodoStore:
@@ -346,13 +347,12 @@ class GmailAutoTodoWorkerTests(unittest.TestCase):
         self.assertEqual(record["asana_task_gid"], "asana-existing-dup-1")
         self.assertEqual(record["classification"], "important_customer_requirement")
 
-    def test_worker_defaults_to_asana_project_gid_when_no_gmail_override_is_set(self):
+    def test_worker_requires_project_name_instead_of_falling_back_to_default_asana_project_gid(self):
         with patch.dict(
             os.environ,
             {
                 "ASANA_ACCESS_TOKEN": "token",
                 "ASANA_PROJECT_GID": "default-project",
-                "GMAIL_AUTO_TODO_ASANA_PROJECT_GID": "",
                 "GMAIL_AUTO_TODO_ASANA_PROJECT_NAME": "",
             },
             clear=False,
@@ -366,28 +366,9 @@ class GmailAutoTodoWorkerTests(unittest.TestCase):
                 store=self._store(),
             )
 
-        self.assertEqual(worker.asana_settings.project_gid, "default-project")
-
-    def test_worker_prefers_gmail_auto_todo_project_gid_override(self):
-        with patch.dict(
-            os.environ,
-            {
-                "ASANA_ACCESS_TOKEN": "token",
-                "ASANA_PROJECT_GID": "default-project",
-                "GMAIL_AUTO_TODO_ASANA_PROJECT_GID": "override-project",
-            },
-            clear=False,
-        ):
-            worker = GmailAutoTodoWorker(
-                settings=self.settings,
-                gmail_settings=self.gmail_settings,
-                gmail_connector=GmailConnector(messages=[]),
-                asana_publisher=RecordingAsanaPublisher(),
-                llm_adapter=DisabledLLMAdapter(),
-                store=self._store(),
-            )
-
-        self.assertEqual(worker.asana_settings.project_gid, "override-project")
+        self.assertIsNone(worker.asana_settings.project_gid)
+        with self.assertRaisesRegex(RuntimeError, "GMAIL_AUTO_TODO_ASANA_PROJECT_NAME"):
+            worker.process_once()
 
     def test_worker_resolves_project_name_to_gid_when_gid_is_missing(self):
         asana_settings = AsanaSettings(
@@ -424,7 +405,6 @@ class GmailAutoTodoWorkerTests(unittest.TestCase):
             {
                 "ASANA_ACCESS_TOKEN": "token",
                 "ASANA_PROJECT_GID": "default-project",
-                "GMAIL_AUTO_TODO_ASANA_PROJECT_GID": "",
                 "GMAIL_AUTO_TODO_ASANA_PROJECT_NAME": "Skylar Launch Plan",
             },
             clear=False,

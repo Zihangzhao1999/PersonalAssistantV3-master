@@ -3,6 +3,31 @@
 This project is designed to be moved to macOS by pushing the code to a private
 GitHub repository and cloning it on the Mac.
 
+## Compatibility notes
+
+The current full-stack launch path is designed to run on macOS:
+
+- `scripts/formal_stack.py` is the shared cross-platform entrypoint.
+- `scripts/start_full_stack.sh`, `scripts/restart_full_stack.sh`,
+  `scripts/status_full_stack.sh`, and `scripts/stop_full_stack.sh` are the
+  supported macOS wrappers.
+- Redis discovery already checks the common macOS locations
+  `/opt/homebrew/bin/redis-server` and `/usr/local/bin/redis-server`.
+
+The main non-blocking platform differences are:
+
+- Windows-only helper files such as `.ps1` launchers and `.vscode/tasks.json`
+  are still present, but they are not part of the macOS runtime path.
+- The Windows launcher opens the browser automatically; the macOS launcher does
+  not.
+
+The highest-probability macOS issues are environment related rather than code
+compatibility issues:
+
+- Python dependency installation on a fresh Mac
+- frontend dependency installation
+- Gmail / Google Drive OAuth token reuse after the move
+
 ## What to upload
 
 Upload source code, scripts, docs, and dependency manifests.
@@ -98,9 +123,9 @@ minimum, confirm these are present before starting on the Mac:
 - `GOOGLE_DRIVE_TOKEN_FILE`
 - `GOOGLE_DRIVE_FOLDER_ID`
 - `ASANA_ACCESS_TOKEN`
-- `ASANA_PROJECT_GID`
+- `ASANA_PROJECT_GID` for the normal Asana input connector
 - `GMAIL_AUTO_TODO_ENABLED`
-- `GMAIL_AUTO_TODO_ASANA_PROJECT_NAME` or `GMAIL_AUTO_TODO_ASANA_PROJECT_GID`
+- `GMAIL_AUTO_TODO_ASANA_PROJECT_NAME` for Gmail unread -> Asana automation
 - `GMAIL_AUTO_TODO_QUERY`
 - `RSS_FEED_URLS`
 - `DASHSCOPE_API_KEY`

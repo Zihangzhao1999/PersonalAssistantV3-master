@@ -264,12 +264,11 @@ def load_asana_settings() -> AsanaSettings:
 
 
 def load_gmail_auto_todo_asana_settings() -> AsanaSettings:
-    """Load Asana settings for the Gmail auto-todo automation with project override support."""
+    """Load Asana settings for Gmail auto-todo using the required project name."""
     explicit_project_name = os.getenv("GMAIL_AUTO_TODO_ASANA_PROJECT_NAME") or None
-    explicit_project_gid = os.getenv("GMAIL_AUTO_TODO_ASANA_PROJECT_GID") or None
     return AsanaSettings(
         access_token=os.getenv("ASANA_ACCESS_TOKEN"),
-        project_gid=explicit_project_gid or (None if explicit_project_name else os.getenv("ASANA_PROJECT_GID")),
+        project_gid=None,
         max_results=_env_int("ASANA_MAX_RESULTS", 50),
         request_timeout_seconds=_env_int("ASANA_REQUEST_TIMEOUT_SECONDS", 30),
         project_name=explicit_project_name,

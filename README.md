@@ -61,7 +61,6 @@ Important environment values in `secrets/agent-analysis.env`:
 - `GOOGLE_DRIVE_FOLDER_ID=...`
 - `ASANA_ACCESS_TOKEN=...`
 - `ASANA_PROJECT_GID=...`
-- `GMAIL_AUTO_TODO_ASANA_PROJECT_GID=...`
 - `GMAIL_AUTO_TODO_ASANA_PROJECT_NAME=...`
 - `GMAIL_AUTO_TODO_ENABLED=false`
 - `GMAIL_AUTO_TODO_INTERVAL_MINUTES=30`
@@ -82,7 +81,7 @@ GMAIL_AUTO_TODO_ENABLED=true
 ```
 
 The worker keeps Gmail messages unread, classifies with Qwen plus rule fallback,
-and writes into the configured `ASANA_PROJECT_GID` project with `gmail_message_id`
+and writes into the configured `GMAIL_AUTO_TODO_ASANA_PROJECT_NAME` project with `gmail_message_id`
 as the idempotency key. The automation now checks both the local
 `data/gmail_auto_todo.db` state and the target Asana project for an existing task
 whose notes already contain the same `Gmail message_id`, so reruns recover the
@@ -103,24 +102,18 @@ tasks that Skylar created itself, and only while the source Gmail message is
 still unread and still in the `Primary` category. By default it hides completed
 tasks, and the Tasks page can switch between open-only and all automation tasks.
 
-If you want the Gmail unread -> Asana automation to write into a different
-project than the default `ASANA_PROJECT_GID`, set:
-
-```text
-GMAIL_AUTO_TODO_ASANA_PROJECT_GID=<PROJECT_GID>
-```
-
-This override only affects the Gmail unread -> Asana automation path.
-
-If you prefer naming the project instead of hard-coding a gid, set:
+The Gmail unread -> Asana automation now requires an explicit project name:
 
 ```text
 GMAIL_AUTO_TODO_ASANA_PROJECT_NAME=Skylar Launch Plan
 ```
 
+This setting only affects the Gmail unread -> Asana automation path.
+
 Project-name resolution is exact after trimming whitespace and ignoring case.
 Only active projects are considered. If multiple active projects share the same
-name, the worker stops and asks you to switch to an explicit gid.
+name, or if the project name is missing, the worker stops with a configuration
+error instead of falling back to `ASANA_PROJECT_GID`.
 
 For a one-time smoke test of the same Gmail unread -> Asana logic, use:
 
@@ -131,29 +124,22 @@ python input_layer/scripts/gmail_asana_live_smoke.py
 That default mode is a dry run: it previews candidate tasks without writing to
 Asana or `data/gmail_auto_todo.db`.
 
-To perform a real write into the configured `ASANA_PROJECT_GID`, run:
+To perform a real write into the configured Gmail auto-todo target project, run:
 
 ```powershell
 python input_layer/scripts/gmail_asana_live_smoke.py --live-write
 ```
 
-To write into a different Asana project for this smoke run only, pass an
-explicit project gid:
-
-```powershell
-python input_layer/scripts/gmail_asana_live_smoke.py --live-write --asana-project-gid <PROJECT_GID>
-```
-
-Or resolve the target project by exact name for this one smoke run:
+To resolve the target project by exact name for this one smoke run:
 
 ```powershell
 python input_layer/scripts/gmail_asana_live_smoke.py --live-write --asana-project-name "Skylar Launch Plan"
 ```
 
 The script keeps Gmail messages unread in both modes. Add `--json` if you want
-structured output for validation or logging. The `--asana-project-gid` and
-`--asana-project-name` overrides only affect this one smoke script execution and
-do not change the long-running worker default project.
+structured output for validation or logging. The `--asana-project-name`
+override only affects this one smoke script execution and does not change the
+long-running worker default project.
 
 If you previously ingested promotional mail and want to rebuild only Gmail data
 against the stricter `Primary` query, run:
@@ -182,25 +168,11 @@ For the long-running worker or full-stack launchers, use an environment override
 Windows:
 
 ```powershell
-$env:GMAIL_AUTO_TODO_ASANA_PROJECT_GID='121234567890'
-.\scripts\start_full_stack.ps1
-```
-
-Or by exact project name:
-
-```powershell
 $env:GMAIL_AUTO_TODO_ASANA_PROJECT_NAME='Skylar Launch Plan'
 .\scripts\start_full_stack.ps1
 ```
 
 macOS:
-
-```bash
-export GMAIL_AUTO_TODO_ASANA_PROJECT_GID=121234567890
-./scripts/start_full_stack.sh
-```
-
-Or by exact project name:
 
 ```bash
 export GMAIL_AUTO_TODO_ASANA_PROJECT_NAME='Skylar Launch Plan'

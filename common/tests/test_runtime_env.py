@@ -149,6 +149,35 @@ class RuntimeEnvTests(unittest.TestCase):
         self.assertEqual(os.environ["GMAIL_CLIENT_SECRET_FILE"], str(credentials_path.resolve()))
         self.assertEqual(os.environ["GMAIL_TOKEN_FILE"], str(token_path.resolve()))
 
+    def test_platform_default_secrets_dir_supports_macos_application_support(self):
+        fake_home = Path("/Users/tester")
+
+        with patch.object(runtime_env.sys, "platform", "darwin"), patch.object(
+            runtime_env.Path, "home", return_value=fake_home
+        ):
+            path = runtime_env.platform_default_secrets_dir()
+
+        self.assertEqual(
+            path,
+            fake_home / "Library" / "Application Support" / "agent-analysis" / "secrets",
+        )
+
+    def test_iter_runtime_env_sources_prefers_repo_local_before_macos_default(self):
+        repo_root = self._make_temp_root("repo-source-order-")
+        macos_root = Path("/Users/tester/Library/Application Support/agent-analysis/secrets")
+
+        with patch.object(runtime_env, "repository_root", return_value=repo_root), patch.object(
+            runtime_env, "configured_secrets_dir", return_value=None
+        ), patch.object(
+            runtime_env, "platform_default_secrets_dir", return_value=macos_root
+        ), patch.object(
+            runtime_env, "windows_localappdata_secrets_dir", return_value=None
+        ):
+            sources = runtime_env.iter_runtime_env_sources()
+
+        self.assertEqual(sources[0], repo_root / "secrets" / "agent-analysis.env")
+        self.assertEqual(sources[1], macos_root / "agent-analysis.env")
+
     def _clear_runtime_env(self) -> None:
         for key in self._keys:
             os.environ.pop(key, None)

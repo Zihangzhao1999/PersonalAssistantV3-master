@@ -428,8 +428,18 @@ class GmailAutoTodoWorker:
     def _assert_configured(self) -> None:
         if not self.gmail_settings.is_configured:
             raise RuntimeError("gmail oauth files are not configured for the gmail auto todo worker")
-        if not self.asana_settings.is_configured:
-            raise RuntimeError("asana token or project gid is not configured for the gmail auto todo worker")
+        if not str(self.asana_settings.access_token or "").strip():
+            raise RuntimeError("asana access token is not configured for the gmail auto todo worker")
+        if not str(self.asana_settings.project_name or "").strip():
+            raise RuntimeError(
+                "gmail auto todo target Asana project name is not configured. "
+                "Set GMAIL_AUTO_TODO_ASANA_PROJECT_NAME."
+            )
+        if not str(self.asana_settings.project_gid or "").strip():
+            raise RuntimeError(
+                "gmail auto todo target Asana project could not be resolved. "
+                "Check GMAIL_AUTO_TODO_ASANA_PROJECT_NAME."
+            )
 
     def _find_existing_asana_task(self, gmail_message_id: str) -> ExistingAsanaTaskMatch | None:
         finder = getattr(self.asana_publisher, "find_existing_task_by_gmail_message_id", None)

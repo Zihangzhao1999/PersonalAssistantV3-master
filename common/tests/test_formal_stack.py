@@ -261,6 +261,30 @@ class FormalStackTests(unittest.TestCase):
         self.assertEqual(start_process.call_args_list[1].args[0], static_process)
         stop_process.assert_called_once_with(dev_process)
 
+    def test_frontend_static_process_uses_repo_static_server_entrypoint(self):
+        python = str(self._temp_root / "python.exe")
+        with patch.object(formal_stack, "REPO_ROOT", self._temp_root), patch.object(
+            formal_stack, "FRONTEND_ROOT", self._temp_root / "output_layer" / "frontend"
+        ), patch.object(
+            formal_stack, "FRONTEND_DIST", self._temp_root / "output_layer" / "frontend" / "dist"
+        ):
+            process = formal_stack.frontend_static_process(python)
+
+        self.assertEqual(process.argv[0], python)
+        self.assertEqual(process.argv[1], str(self._temp_root / "scripts" / "static_frontend_server.py"))
+        self.assertEqual(
+            process.argv[2:],
+            [
+                "--host",
+                formal_stack.DEFAULT_HOST,
+                "--port",
+                "3000",
+                "--root",
+                str(self._temp_root / "output_layer" / "frontend" / "dist"),
+            ],
+        )
+        self.assertEqual(process.cwd, self._temp_root)
+
     def test_frontend_process_prefers_static_metadata_on_windows(self):
         dev_process = formal_stack.ManagedProcess(
             key="frontend-dev",
@@ -289,6 +313,30 @@ class FormalStackTests(unittest.TestCase):
             process = formal_stack.frontend_process()
 
         self.assertEqual(process.key, "frontend-static")
+
+    def test_discover_redis_server_checks_macos_homebrew_locations(self):
+        target = "/opt/homebrew/bin/redis-server"
+
+        class FakePath:
+            def __init__(self, value: str) -> None:
+                self.value = value
+
+            def exists(self) -> bool:
+                return self.value.replace("\\", "/") == target
+
+            def __str__(self) -> str:
+                return self.value
+
+        with patch.object(formal_stack.os, "name", "posix"), patch.dict(
+            os.environ, {"REDIS_SERVER_BIN": ""}, clear=False
+        ), patch.object(
+            formal_stack.shutil, "which", return_value=None
+        ), patch.object(
+            formal_stack, "Path", FakePath
+        ):
+            discovered = formal_stack.discover_redis_server()
+
+        self.assertEqual(discovered, target)
 
 if __name__ == "__main__":
     unittest.main()

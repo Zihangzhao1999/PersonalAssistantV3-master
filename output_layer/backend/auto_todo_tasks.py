@@ -91,7 +91,7 @@ class AutoTodoTaskViewService:
         if not project_name:
             raise AutoTodoTaskViewError(
                 "gmail auto todo target Asana project is not configured. "
-                "Set GMAIL_AUTO_TODO_ASANA_PROJECT_GID, GMAIL_AUTO_TODO_ASANA_PROJECT_NAME, or ASANA_PROJECT_GID."
+                "Set GMAIL_AUTO_TODO_ASANA_PROJECT_NAME."
             )
         resolver = self.asana_project_resolver or AsanaProjectResolver(
             settings=self.asana_settings,

@@ -55,7 +55,6 @@ class GmailAsanaLiveSmokeTests(unittest.TestCase):
                 query="in:inbox is:unread",
                 max_results=20,
                 live_write=False,
-                asana_project_gid=None,
                 asana_project_name=None,
             )
 
@@ -65,38 +64,6 @@ class GmailAsanaLiveSmokeTests(unittest.TestCase):
         self.assertTrue(worker.settings.enabled)
         self.assertEqual(worker.asana_settings.project_gid, "env-project")
         self.assertIsInstance(RecordingWorker.last_kwargs["store"], MODULE._DryRunStore)
-
-    def test_build_worker_allows_project_gid_override(self):
-        fake_settings = GmailAutoTodoSettings(
-            enabled=False,
-            interval_minutes=30,
-            query="old-query",
-            max_results=5,
-            assignee=None,
-            database_path="data/gmail_auto_todo.db",
-            ignore_ttl_hours=24,
-        )
-        fake_asana_settings = AsanaSettings(
-            access_token="token",
-            project_gid="env-project",
-            max_results=50,
-            request_timeout_seconds=30,
-        )
-        with patch.object(MODULE, "load_gmail_auto_todo_settings", return_value=fake_settings), patch.object(
-            MODULE, "load_gmail_auto_todo_asana_settings", return_value=fake_asana_settings
-        ), patch.object(
-            MODULE, "GmailAutoTodoWorker", RecordingWorker
-        ):
-            worker = MODULE.build_worker(
-                query="in:inbox is:unread",
-                max_results=20,
-                live_write=True,
-                asana_project_gid="override-project",
-                asana_project_name=None,
-            )
-
-        self.assertEqual(worker.asana_settings.project_gid, "override-project")
-        self.assertNotIn("store", RecordingWorker.last_kwargs)
 
     def test_build_worker_prefers_gmail_auto_todo_project_override_over_default_asana_project(self):
         fake_settings = GmailAutoTodoSettings(
@@ -123,7 +90,6 @@ class GmailAsanaLiveSmokeTests(unittest.TestCase):
                 query="in:inbox is:unread",
                 max_results=20,
                 live_write=False,
-                asana_project_gid=None,
                 asana_project_name=None,
             )
 
@@ -155,7 +121,6 @@ class GmailAsanaLiveSmokeTests(unittest.TestCase):
                 query="in:inbox is:unread",
                 max_results=20,
                 live_write=False,
-                asana_project_gid=None,
                 asana_project_name="Skylar Launch Plan",
             )
 
@@ -193,7 +158,6 @@ class GmailAsanaLiveSmokeTests(unittest.TestCase):
             query="in:inbox is:unread",
             max_results=20,
             live_write=False,
-            asana_project_gid=None,
             asana_project_name=None,
         )
         dry_run_mock.assert_called_once_with(fake_worker)
@@ -226,7 +190,7 @@ class GmailAsanaLiveSmokeTests(unittest.TestCase):
             MODULE, "print_result"
         ):
             exit_code = MODULE.main(
-                ["--live-write", "--query", "label:important", "--max-results", "8", "--asana-project-gid", "override-project"]
+                ["--live-write", "--query", "label:important", "--max-results", "8", "--asana-project-name", "Skylar Launch Plan"]
             )
 
         self.assertEqual(exit_code, 0)
@@ -234,8 +198,7 @@ class GmailAsanaLiveSmokeTests(unittest.TestCase):
             query="label:important",
             max_results=8,
             live_write=True,
-            asana_project_gid="override-project",
-            asana_project_name=None,
+            asana_project_name="Skylar Launch Plan",
         )
         dry_run_mock.assert_not_called()
         live_run_mock.assert_called_once_with(fake_worker)
@@ -270,9 +233,25 @@ class GmailAsanaLiveSmokeTests(unittest.TestCase):
             query="in:inbox is:unread",
             max_results=20,
             live_write=False,
-            asana_project_gid=None,
             asana_project_name="Skylar Launch Plan",
         )
+
+    def test_main_live_write_requires_project_name_configuration(self):
+        fake_worker = SimpleNamespace(
+            gmail_settings=SimpleNamespace(is_configured=True),
+            asana_settings=SimpleNamespace(is_configured=False),
+        )
+        with patch.object(MODULE, "configure_utf8_io"), patch.object(MODULE, "load_standard_env_defaults"), patch.object(
+            MODULE, "bootstrap_gmail_secrets"
+        ), patch.object(
+            MODULE, "build_worker", return_value=fake_worker
+        ):
+            with self.assertRaisesRegex(SystemExit, "GMAIL_AUTO_TODO_ASANA_PROJECT_NAME"):
+                MODULE.main(["--live-write"])
+
+    def test_parse_args_rejects_removed_project_gid_override(self):
+        with self.assertRaises(SystemExit):
+            MODULE.parse_args(["--asana-project-gid", "123"])
 
     def test_main_json_output_is_parseable(self):
         fake_worker = SimpleNamespace(

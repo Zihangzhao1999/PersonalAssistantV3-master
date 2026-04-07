@@ -28,7 +28,7 @@ def main() -> None:
     load_standard_env_defaults()
     settings = load_gmail_auto_todo_settings()
     if not settings.enabled:
-        print("Gmail auto todo worker is disabled. Set GMAIL_AUTO_TODO_ENABLED=true to start it.")
+        print("Gmail auto todo worker is disabled. Set GMAIL_AUTO_TODO_ENABLED=true to start it.", flush=True)
         return
     worker = GmailAutoTodoWorker(settings=settings)
     resolved_suffix = ""
@@ -37,7 +37,8 @@ def main() -> None:
     print(
         "Gmail auto todo worker started "
         f"(interval={settings.interval_minutes} minutes, query={settings.query!r}, "
-        f"target_project_gid={worker.asana_settings.project_gid!r}{resolved_suffix})"
+        f"target_project_gid={worker.asana_settings.project_gid!r}{resolved_suffix})",
+        flush=True,
     )
     worker.run_forever()
 
