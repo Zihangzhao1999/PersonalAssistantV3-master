@@ -31,16 +31,43 @@ from reasoning_layer.automation.gmail_auto_todo_worker import GmailAutoTodoWorke
 
 
 class _DryRunStore:
-    def should_skip(self, gmail_message_id: str) -> bool:
+    def should_skip(self, gmail_message_id: str, target_project_gid: str | None = None) -> bool:
         return False
 
-    def record_created(self, gmail_message_id: str, gmail_thread_id: str, classification: str, asana_task_gid: str) -> None:
+    def record_created(
+        self,
+        gmail_message_id: str,
+        gmail_thread_id: str,
+        classification: str,
+        asana_task_gid: str,
+        *,
+        target_project_gid: str | None = None,
+        target_project_name_snapshot: str | None = None,
+    ) -> None:
         return None
 
-    def record_ignored(self, gmail_message_id: str, gmail_thread_id: str, classification: str, reason: str) -> None:
+    def record_ignored(
+        self,
+        gmail_message_id: str,
+        gmail_thread_id: str,
+        classification: str,
+        reason: str,
+        *,
+        target_project_gid: str | None = None,
+        target_project_name_snapshot: str | None = None,
+    ) -> None:
         return None
 
-    def record_failed(self, gmail_message_id: str, gmail_thread_id: str, classification: str, error_message: str) -> None:
+    def record_failed(
+        self,
+        gmail_message_id: str,
+        gmail_thread_id: str,
+        classification: str,
+        error_message: str,
+        *,
+        target_project_gid: str | None = None,
+        target_project_name_snapshot: str | None = None,
+    ) -> None:
         return None
 
 
@@ -137,9 +164,9 @@ def run_dry_run(worker: GmailAutoTodoWorker) -> dict[str, Any]:
 
 
 def run_live_write(worker: GmailAutoTodoWorker) -> dict[str, Any]:
-    before = _read_created_records(worker.settings.database_path)
+    before = _read_created_records(worker.settings.database_path, worker.target_project_gid)
     summary = worker.process_once()
-    after = _read_created_records(worker.settings.database_path)
+    after = _read_created_records(worker.settings.database_path, worker.target_project_gid)
     created_items = [
         record
         for message_id, record in sorted(after.items())
@@ -243,7 +270,7 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
-def _read_created_records(database_path: str) -> dict[str, dict[str, Any]]:
+def _read_created_records(database_path: str, target_project_gid: str) -> dict[str, dict[str, Any]]:
     path = str(database_path).strip()
     if not path:
         return {}
@@ -251,10 +278,11 @@ def _read_created_records(database_path: str) -> dict[str, dict[str, Any]]:
         with sqlite3.connect(path) as connection:
             rows = connection.execute(
                 """
-                SELECT gmail_message_id, classification, asana_task_gid, decision_status
+                SELECT gmail_message_id, classification, asana_task_gid, decision_status, target_project_gid
                 FROM gmail_auto_todo_state
-                WHERE decision_status = 'created'
-                """
+                WHERE decision_status = 'created' AND target_project_gid = ?
+                """,
+                (str(target_project_gid or "").strip(),),
             ).fetchall()
     except sqlite3.Error:
         return {}
@@ -264,6 +292,7 @@ def _read_created_records(database_path: str) -> dict[str, dict[str, Any]]:
             "classification": str(row[1] or ""),
             "asana_task_gid": str(row[2] or ""),
             "decision_status": str(row[3] or ""),
+            "target_project_gid": str(row[4] or ""),
         }
         for row in rows
     }

@@ -212,6 +212,35 @@ class LLMAdapter:
             raise QwenClientError(f"qwen payload has unsupported classification: {classification}")
         return payload
 
+    def generate_gmail_reply_draft(self, email_record: dict) -> dict:
+        payload = self._chat_json(
+            [
+                {
+                    "role": "system",
+                    "content": (
+                        "You write professional Gmail reply drafts for unread enterprise emails. "
+                        "Return strict JSON with keys subject and body. "
+                        "Keep the reply concise, helpful, and review-friendly. "
+                        "Do not promise actions that are not explicitly supported by the original email. "
+                        "Do not say the email has already been sent. "
+                        "Do not include placeholders like [Your Name]."
+                    ).strip(),
+                },
+                {
+                    "role": "user",
+                    "content": (
+                        f"From: {email_record.get('sender', '')}\n"
+                        f"To: {email_record.get('receiver', '')}\n"
+                        f"Subject: {email_record.get('subject', '')}\n"
+                        f"Timestamp: {email_record.get('timestamp', '')}\n\n"
+                        f"Body:\n{str(email_record.get('body', '') or '')[:6000]}"
+                    ),
+                },
+            ],
+            required_string_fields=["subject", "body"],
+        )
+        return payload
+
     def _chat_json(self, messages: list[dict[str, str]], required_string_fields: list[str] | None = None, list_fields: list[str] | None = None) -> dict:
         raw = self.client.chat(messages)
         payload = self._parse_json_payload(raw)

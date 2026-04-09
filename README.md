@@ -33,11 +33,13 @@ cd ..\..
 The local development defaults expect Redis at:
 
 ```text
-redis://127.0.0.1:6379/15
+redis://127.0.0.1:6380/15
 ```
 
 The one-command full-stack launchers will start Redis automatically if a local
-`redis-server` binary is discoverable.
+`redis-server` binary is discoverable. The project-managed local Redis instance
+uses port `6380` and disables persistence on purpose, because Redis is used here
+as a developer-local message bus rather than the system of record.
 
 ## Configuration
 
@@ -66,6 +68,9 @@ Important environment values in `secrets/agent-analysis.env`:
 - `GMAIL_AUTO_TODO_INTERVAL_MINUTES=30`
 - `GMAIL_AUTO_TODO_QUERY=in:inbox category:primary is:unread`
 - `GMAIL_AUTO_TODO_MAX_RESULTS=20`
+- `GMAIL_AUTO_REPLY_ENABLED=false`
+- `GMAIL_AUTO_REPLY_INTERVAL_MINUTES=30`
+- `GMAIL_AUTO_REPLY_QUERY=in:inbox category:primary is:unread`
 - `RSS_FEED_URLS=https://...,...`
 - `DASHSCOPE_API_KEY=...`
 
@@ -81,11 +86,14 @@ GMAIL_AUTO_TODO_ENABLED=true
 ```
 
 The worker keeps Gmail messages unread, classifies with Qwen plus rule fallback,
-and writes into the configured `GMAIL_AUTO_TODO_ASANA_PROJECT_NAME` project with `gmail_message_id`
-as the idempotency key. The automation now checks both the local
-`data/gmail_auto_todo.db` state and the target Asana project for an existing task
-whose notes already contain the same `Gmail message_id`, so reruns recover the
-existing task instead of creating a duplicate.
+and writes into the configured `GMAIL_AUTO_TODO_ASANA_PROJECT_NAME` project. The
+automation is idempotent per target project: the same `gmail_message_id` will
+not be duplicated inside one Asana project, but if you switch to a different
+target project and restart the worker, still-unread matching mail can be created
+once in the new project as well. The automation checks both the local
+`data/gmail_auto_todo.db` state and the current target Asana project for an
+existing task whose notes already contain the same `Gmail message_id`, so reruns
+recover the existing task instead of creating a duplicate in that project.
 
 New and recovered Gmail auto-todo tasks also sync an Asana text custom field
 named `Sender`. Skylar writes the sender's display name when Gmail provides one,
@@ -140,6 +148,46 @@ The script keeps Gmail messages unread in both modes. Add `--json` if you want
 structured output for validation or logging. The `--asana-project-name`
 override only affects this one smoke script execution and does not change the
 long-running worker default project.
+
+### Optional Gmail Mail Reply drafts
+
+If you want Skylar to create local reply drafts for every unread `Primary`
+Gmail message every 30 minutes, enable:
+
+```text
+GMAIL_AUTO_REPLY_ENABLED=true
+```
+
+The Mail Reply worker is separate from Gmail unread -> Asana automation. It
+generates one local draft per unread message, lets the user edit only the reply
+subject and body, and never sends automatically. The frontend exposes those
+drafts on the `Mail Reply` page.
+
+When the user clicks `Confirm send`, Skylar sends the reply through the Gmail
+API into the original thread, replies only to the original sender, and then
+marks the source Gmail message as read. Sent drafts disappear from the default
+pending list after refresh.
+
+Because this feature sends Gmail replies and marks the source message as read,
+the shared Google token in `secrets/gmail/token.json` must include:
+
+- Gmail read/modify access
+- Gmail send access
+- Google Drive readonly access
+
+Regenerate the shared token with the updated generator if your current token was
+created before Mail Reply was added:
+
+```powershell
+python input_layer/scripts/generate_shared_google_token.py
+```
+
+The Mail Reply APIs are dedicated to this workflow and do not reuse
+`/api/email-drafts`:
+
+- `GET /api/mail-replies`
+- `POST /api/mail-replies/save`
+- `POST /api/mail-replies/send`
 
 If you previously ingested promotional mail and want to rebuild only Gmail data
 against the stricter `Primary` query, run:

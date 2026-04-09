@@ -115,6 +115,9 @@ def create_handler(
             if parsed.path == "/api/email-drafts":
                 write_json_response(self, collector.store.get_drafts())
                 return
+            if parsed.path == "/api/mail-replies":
+                write_json_response(self, collector.store.get_mail_replies())
+                return
             if parsed.path == "/api/auth/me":
                 auth = self._require_user()
                 if auth is None:
@@ -185,7 +188,13 @@ def create_handler(
                 write_json_response(self, answer)
                 return
 
-            if self.path in {"/api/email-drafts/approve", "/api/email-drafts/send", "/api/email-drafts/retry"}:
+            if self.path in {
+                "/api/email-drafts/approve",
+                "/api/email-drafts/send",
+                "/api/email-drafts/retry",
+                "/api/mail-replies/save",
+                "/api/mail-replies/send",
+            }:
                 auth = self._auth(required=True)
                 if auth is None:
                     return
@@ -207,6 +216,12 @@ def create_handler(
                 return
             if self.path == "/api/email-drafts/retry":
                 self._handle_draft_action(payload, "retry")
+                return
+            if self.path == "/api/mail-replies/save":
+                self._handle_mail_reply_save(payload)
+                return
+            if self.path == "/api/mail-replies/send":
+                self._handle_mail_reply_send(payload)
                 return
             if self.path == "/api/feedback":
                 payload = payload | {"user_id": auth.get("user_id")}
@@ -252,6 +267,40 @@ def create_handler(
                 return
             try:
                 updated = collector.store.update_draft_status(draft_id, action)
+            except KeyError as exc:
+                write_json_response(self, {"error": str(exc)}, HTTPStatus.NOT_FOUND)
+                return
+            except ValueError as exc:
+                write_json_response(self, {"error": str(exc)}, HTTPStatus.CONFLICT)
+                return
+            write_json_response(self, {"draft": updated})
+
+        def _handle_mail_reply_save(self, payload: dict) -> None:
+            draft_id = payload.get("draft_id", "")
+            if not draft_id:
+                write_json_response(self, {"error": "draft_id is required"}, HTTPStatus.BAD_REQUEST)
+                return
+            try:
+                updated = collector.store.save_mail_reply_edit(
+                    draft_id,
+                    str(payload.get("subject", "")),
+                    str(payload.get("body", "")),
+                )
+            except KeyError as exc:
+                write_json_response(self, {"error": str(exc)}, HTTPStatus.NOT_FOUND)
+                return
+            except ValueError as exc:
+                write_json_response(self, {"error": str(exc)}, HTTPStatus.CONFLICT)
+                return
+            write_json_response(self, {"draft": updated})
+
+        def _handle_mail_reply_send(self, payload: dict) -> None:
+            draft_id = payload.get("draft_id", "")
+            if not draft_id:
+                write_json_response(self, {"error": "draft_id is required"}, HTTPStatus.BAD_REQUEST)
+                return
+            try:
+                updated = collector.store.send_mail_reply(draft_id)
             except KeyError as exc:
                 write_json_response(self, {"error": str(exc)}, HTTPStatus.NOT_FOUND)
                 return
@@ -359,6 +408,11 @@ def create_fastapi_app(
     def drafts():
         collector.refresh_for_request()
         return collector.store.get_drafts()
+
+    @app.get("/api/mail-replies")
+    def mail_replies():
+        collector.refresh_for_request()
+        return collector.store.get_mail_replies()
 
     @app.get("/api/notifications")
     def notifications(request: FastAPIRequest):
@@ -473,6 +527,38 @@ def create_fastapi_app(
             raise HTTPException(status_code=400, detail="draft_id is required")
         try:
             return {"draft": collector.store.update_draft_status(draft_id, "retry")}
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @app.post("/api/mail-replies/save")
+    def save_mail_reply(payload: dict, request: FastAPIRequest):
+        require_auth(request)
+        draft_id = payload.get("draft_id", "")
+        if not draft_id:
+            raise HTTPException(status_code=400, detail="draft_id is required")
+        try:
+            return {
+                "draft": collector.store.save_mail_reply_edit(
+                    draft_id,
+                    str(payload.get("subject", "")),
+                    str(payload.get("body", "")),
+                )
+            }
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @app.post("/api/mail-replies/send")
+    def send_mail_reply(payload: dict, request: FastAPIRequest):
+        require_auth(request)
+        draft_id = payload.get("draft_id", "")
+        if not draft_id:
+            raise HTTPException(status_code=400, detail="draft_id is required")
+        try:
+            return {"draft": collector.store.send_mail_reply(draft_id)}
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except ValueError as exc:

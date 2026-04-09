@@ -227,6 +227,25 @@ class EmailDraft(SerializableDataclass):
 
 
 @dataclass
+class MailReplyDraft(SerializableDataclass):
+    draft_id: str
+    gmail_message_id: str
+    gmail_thread_id: str
+    sender_name: str
+    sender_email: str
+    original_subject: str
+    subject: str
+    body: str
+    source_excerpt: str
+    status: str = "pending_review"
+    edited_by_user: bool = False
+    generated_at: datetime = field(default_factory=utc_now)
+    updated_at: datetime = field(default_factory=utc_now)
+    sent_at: datetime | None = None
+    last_error: str | None = None
+
+
+@dataclass
 class KnowledgeAnswer(SerializableDataclass):
     answer_id: str
     question: str

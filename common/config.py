@@ -97,6 +97,14 @@ class GmailAutoTodoSettings:
 
 
 @dataclass(frozen=True)
+class GmailAutoReplySettings:
+    enabled: bool
+    interval_minutes: int
+    query: str
+    max_results: int
+
+
+@dataclass(frozen=True)
 class RSSSettings:
     feed_urls: list[str]
     request_timeout_seconds: int
@@ -286,6 +294,16 @@ def load_gmail_auto_todo_settings() -> GmailAutoTodoSettings:
         assignee=os.getenv("GMAIL_AUTO_TODO_ASSIGNEE") or None,
         database_path=os.getenv("GMAIL_AUTO_TODO_DATABASE_PATH", os.path.join(data_dir, "gmail_auto_todo.db")),
         ignore_ttl_hours=max(1, _env_int("GMAIL_AUTO_TODO_IGNORE_TTL_HOURS", 24)),
+    )
+
+
+def load_gmail_auto_reply_settings() -> GmailAutoReplySettings:
+    """Load the Gmail unread reply-draft automation settings."""
+    return GmailAutoReplySettings(
+        enabled=_env_bool("GMAIL_AUTO_REPLY_ENABLED", False),
+        interval_minutes=max(1, _env_int("GMAIL_AUTO_REPLY_INTERVAL_MINUTES", 30)),
+        query=os.getenv("GMAIL_AUTO_REPLY_QUERY", "in:inbox category:primary is:unread"),
+        max_results=max(1, _env_int("GMAIL_AUTO_REPLY_MAX_RESULTS", 20)),
     )
 
 

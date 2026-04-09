@@ -50,6 +50,28 @@ export type DraftPayload = {
   drafts: Array<Record<string, any>>;
 };
 
+export type MailReplyDraft = {
+  draft_id: string;
+  gmail_message_id: string;
+  gmail_thread_id: string;
+  sender_name: string;
+  sender_email: string;
+  original_subject: string;
+  subject: string;
+  body: string;
+  source_excerpt: string;
+  status: "pending_review" | "edited" | "send_failed" | "sent" | string;
+  edited_by_user: boolean;
+  generated_at: string;
+  updated_at: string;
+  sent_at?: string;
+  last_error?: string | null;
+};
+
+export type MailReplyPayload = {
+  drafts: MailReplyDraft[];
+};
+
 export type NotificationPayload = {
   notifications: Array<Record<string, any>>;
 };
@@ -186,6 +208,10 @@ export function getDrafts() {
   return requestJson<DraftPayload>("/api/email-drafts");
 }
 
+export function getMailReplies() {
+  return requestJson<MailReplyPayload>("/api/mail-replies");
+}
+
 export function getNotifications() {
   return requestJson<NotificationPayload>("/api/notifications");
 }
@@ -218,6 +244,20 @@ export function sendDraft(draftId: string) {
 
 export function retryDraft(draftId: string) {
   return requestJson<any>("/api/email-drafts/retry", {
+    method: "POST",
+    body: JSON.stringify({ draft_id: draftId })
+  });
+}
+
+export function saveMailReply(draftId: string, subject: string, body: string) {
+  return requestJson<any>("/api/mail-replies/save", {
+    method: "POST",
+    body: JSON.stringify({ draft_id: draftId, subject, body })
+  });
+}
+
+export function sendMailReply(draftId: string) {
+  return requestJson<any>("/api/mail-replies/send", {
     method: "POST",
     body: JSON.stringify({ draft_id: draftId })
   });

@@ -19,6 +19,10 @@ class RuntimeEnvTests(unittest.TestCase):
             "GMAIL_TOKEN_FILE",
             "GOOGLE_DRIVE_CLIENT_SECRET_FILE",
             "GOOGLE_DRIVE_TOKEN_FILE",
+            "REDIS_URL",
+            "INPUT_REDIS_URL",
+            "OUTPUT_REDIS_URL",
+            "PREFER_REDIS",
         ]
         self._original_env = {key: os.getenv(key) for key in self._keys}
         self._temp_roots: list[Path] = []
@@ -177,6 +181,17 @@ class RuntimeEnvTests(unittest.TestCase):
 
         self.assertEqual(sources[0], repo_root / "secrets" / "agent-analysis.env")
         self.assertEqual(sources[1], macos_root / "agent-analysis.env")
+
+    def test_load_standard_env_defaults_uses_project_redis(self):
+        for key in ("REDIS_URL", "INPUT_REDIS_URL", "OUTPUT_REDIS_URL", "PREFER_REDIS"):
+            os.environ.pop(key, None)
+
+        runtime_env.load_standard_env_defaults()
+
+        self.assertEqual(os.environ["REDIS_URL"], "redis://127.0.0.1:6380/15")
+        self.assertEqual(os.environ["INPUT_REDIS_URL"], "redis://127.0.0.1:6380/15")
+        self.assertEqual(os.environ["OUTPUT_REDIS_URL"], "redis://127.0.0.1:6380/15")
+        self.assertEqual(os.environ["PREFER_REDIS"], "true")
 
     def _clear_runtime_env(self) -> None:
         for key in self._keys:

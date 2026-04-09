@@ -11,6 +11,7 @@ from common.constants import CHANNEL_MEMORY_FEEDBACK, DATA_DIR
 from common.utils import read_json_file, stable_event_id, utc_now, write_json_file
 from output_layer.backend.api.auth import generate_password_salt, hash_password
 from output_layer.backend.distributors.email_sender import EmailSender
+from output_layer.backend.distributors.gmail_reply_sender import GmailReplySender
 from output_layer.backend.distributors.mobile_sender import MobileSender
 from output_layer.backend.distributors.slack_sender import SlackSender
 from output_layer.backend.distributors.teams_sender import TeamsSender
@@ -34,6 +35,7 @@ class OutputStore:
         database_path = self.base_dir.parent / "output_layer.db" if base_dir is not None else Path(settings.database_path)
         self.persistence = OutputPersistence(database_path)
         self.email_sender = EmailSender()
+        self.gmail_reply_sender = GmailReplySender()
         self.mobile_sender = MobileSender()
         self.slack_sender = SlackSender()
         self.teams_sender = TeamsSender()
@@ -50,6 +52,7 @@ class OutputStore:
             "tasks": self.base_dir / "tasks.json",
             "briefings": self.base_dir / "briefings.json",
             "drafts": self.base_dir / "drafts.json",
+            "mail_replies": self.base_dir / "mail_replies.json",
         }
         self._ensure_default_delivery_profile()
 
@@ -271,6 +274,110 @@ class OutputStore:
             existing["drafts"] = list(merged.values())
             self._save("drafts", existing)
 
+    def save_mail_replies(self, payload: dict) -> None:
+        """Synchronize Gmail reply drafts while preserving user edits and sent history."""
+        with self._io_lock:
+            existing = self._load("mail_replies", {"drafts": []})
+            existing_by_id = {
+                draft["draft_id"]: draft
+                for draft in existing.get("drafts", [])
+                if draft.get("draft_id")
+            }
+            next_drafts: list[dict] = []
+            incoming_ids: set[str] = set()
+            for incoming in payload.get("drafts", []):
+                draft_id = incoming.get("draft_id")
+                if not draft_id:
+                    continue
+                incoming_ids.add(draft_id)
+                preserved = existing_by_id.get(draft_id, {})
+                merged = dict(incoming)
+                if preserved.get("status") == "sent":
+                    merged = preserved
+                elif preserved.get("edited_by_user"):
+                    merged = merged | {
+                        "subject": preserved.get("subject", merged.get("subject", "")),
+                        "body": preserved.get("body", merged.get("body", "")),
+                        "status": preserved.get("status", "edited"),
+                        "edited_by_user": True,
+                        "updated_at": preserved.get("updated_at", merged.get("updated_at")),
+                        "last_error": preserved.get("last_error"),
+                        "sent_at": preserved.get("sent_at"),
+                    }
+                elif preserved.get("status") == "send_failed":
+                    merged = merged | {
+                        "subject": preserved.get("subject", merged.get("subject", "")),
+                        "body": preserved.get("body", merged.get("body", "")),
+                        "status": "send_failed",
+                        "edited_by_user": bool(preserved.get("edited_by_user")),
+                        "updated_at": preserved.get("updated_at", merged.get("updated_at")),
+                        "last_error": preserved.get("last_error"),
+                    }
+                next_drafts.append(merged)
+            sent_history = [
+                draft
+                for draft in existing.get("drafts", [])
+                if draft.get("status") == "sent" and draft.get("draft_id") not in incoming_ids
+            ]
+            existing["drafts"] = sorted(
+                [*next_drafts, *sent_history],
+                key=lambda draft: draft.get("updated_at") or draft.get("generated_at") or "",
+                reverse=True,
+            )
+            self._save("mail_replies", existing)
+
+    def save_mail_reply_edit(self, draft_id: str, subject: str, body: str) -> dict:
+        """Persist an operator-edited Gmail reply draft."""
+        with self._io_lock:
+            payload = self._load("mail_replies", {"drafts": []})
+            drafts = payload.get("drafts", [])
+            for index, draft in enumerate(drafts):
+                if draft.get("draft_id") != draft_id:
+                    continue
+                if draft.get("status") == "sent":
+                    raise ValueError("Sent mail replies cannot be edited.")
+                draft["subject"] = subject
+                draft["body"] = body
+                draft["status"] = "edited"
+                draft["edited_by_user"] = True
+                draft["updated_at"] = utc_now().isoformat()
+                draft["last_error"] = None
+                drafts[index] = draft
+                self._save("mail_replies", payload)
+                return draft
+        raise KeyError(f"Mail reply draft not found: {draft_id}")
+
+    def send_mail_reply(self, draft_id: str) -> dict:
+        """Send one reviewed Gmail reply draft through Gmail API."""
+        with self._io_lock:
+            payload = self._load("mail_replies", {"drafts": []})
+            drafts = payload.get("drafts", [])
+            for index, draft in enumerate(drafts):
+                if draft.get("draft_id") != draft_id:
+                    continue
+                if draft.get("status") == "sent":
+                    raise ValueError("Mail reply draft has already been sent.")
+                updated = self.gmail_reply_sender.send(draft)
+                drafts[index] = updated
+                self._save("mail_replies", payload)
+                notification_status = "sent" if updated.get("status") == "sent" else "failed"
+                self._record_notification(
+                    "gmail_reply",
+                    notification_status,
+                    {
+                        "draft_id": updated.get("draft_id"),
+                        "gmail_message_id": updated.get("gmail_message_id"),
+                        "subject": updated.get("subject", ""),
+                        "to": [updated.get("sender_email", "")] if updated.get("sender_email") else [],
+                    },
+                    {
+                        "last_error": updated.get("last_error"),
+                        "gmail_thread_id": updated.get("gmail_thread_id"),
+                    },
+                )
+                return updated
+        raise KeyError(f"Mail reply draft not found: {draft_id}")
+
     def update_draft_status(self, draft_id: str, action: str) -> dict:
         """Apply one review or delivery action to a stored email draft."""
         with self._io_lock:
@@ -315,6 +422,14 @@ class OutputStore:
     def get_drafts(self) -> dict:
         with self._io_lock:
             return self._load("drafts", {"drafts": []})
+
+    def get_mail_replies(self, include_sent: bool = False) -> dict:
+        with self._io_lock:
+            payload = self._load("mail_replies", {"drafts": []})
+            drafts = payload.get("drafts", [])
+            if not include_sent:
+                drafts = [draft for draft in drafts if draft.get("status") != "sent"]
+            return {"drafts": drafts}
 
     def save_feedback(self, payload: dict) -> dict:
         """Persist feedback locally and publish it for downstream learning consumers."""

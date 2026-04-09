@@ -115,6 +115,15 @@ class GmailAutoTodoWorker:
                 ignore_ttl_hours=self.settings.ignore_ttl_hours,
             )
 
+    @property
+    def target_project_gid(self) -> str:
+        return str(self.asana_settings.project_gid or "").strip()
+
+    @property
+    def target_project_name_snapshot(self) -> str | None:
+        value = str(self.resolved_asana_project_name or self.asana_settings.project_name or "").strip()
+        return value or None
+
     def _resolve_asana_settings(self, settings: AsanaSettings) -> AsanaSettings:
         if settings.project_gid or not settings.project_name:
             return settings
@@ -125,6 +134,8 @@ class GmailAutoTodoWorker:
 
     def process_once(self) -> dict[str, int]:
         self._assert_configured()
+        target_project_gid = self.target_project_gid
+        target_project_name_snapshot = self.target_project_name_snapshot
         records = self.gmail_connector.fetch_records(cursor=None)
         summary = {"fetched": len(records), "skipped": 0, "created": 0, "ignored": 0, "failed": 0}
         for record in records:
@@ -132,17 +143,18 @@ class GmailAutoTodoWorker:
             thread_id = str(record.get("thread_id", "")).strip()
             if not message_id:
                 continue
-            existing_record = self.store.get_record(message_id)
+            existing_record = self.store.get_record(message_id, target_project_gid=target_project_gid)
             if existing_record and existing_record.get("decision_status") == "created":
                 self._log_message_result(
-                    "skipped_local_created",
+                    "skipped_local_created_current_project",
                     message_id,
                     asana_task_gid=str(existing_record.get("asana_task_gid") or "").strip(),
+                    target_project_gid=target_project_gid,
                 )
                 summary["skipped"] += 1
                 continue
-            if self.store.should_skip(message_id):
-                self._log_message_result("skipped_ttl", message_id)
+            if self.store.should_skip(message_id, target_project_gid=target_project_gid):
+                self._log_message_result("skipped_ttl", message_id, target_project_gid=target_project_gid)
                 summary["skipped"] += 1
                 continue
 
@@ -158,6 +170,8 @@ class GmailAutoTodoWorker:
                     thread_id,
                     recovered_classification,
                     existing_match.task_gid,
+                    target_project_gid=target_project_gid,
+                    target_project_name_snapshot=target_project_name_snapshot,
                 )
                 sender_value = self._sender_value_from_record(record)
                 sender_error = self._sync_sender_field(existing_match.task_gid, sender_value)
@@ -170,15 +184,17 @@ class GmailAutoTodoWorker:
                         duplicate_task_gids=list(existing_match.duplicate_task_gids),
                         sender_value=sender_value,
                         error=sender_error,
+                        target_project_gid=target_project_gid,
                     )
                 else:
                     self._log_message_result(
-                        "recovered_and_sender_synced",
+                        "recovered_from_existing_asana_task_current_project",
                         message_id,
                         asana_task_gid=existing_match.task_gid,
                         classification=recovered_classification,
                         duplicate_task_gids=list(existing_match.duplicate_task_gids),
                         sender_value=sender_value,
+                        target_project_gid=target_project_gid,
                     )
                 summary["skipped"] += 1
                 continue
@@ -186,8 +202,20 @@ class GmailAutoTodoWorker:
             decision = self.classify_record(record)
             classification = decision["classification"]
             if classification == "ignore":
-                self.store.record_ignored(message_id, thread_id, classification, decision["reason"])
-                self._log_message_result("ignored", message_id, classification=classification)
+                self.store.record_ignored(
+                    message_id,
+                    thread_id,
+                    classification,
+                    decision["reason"],
+                    target_project_gid=target_project_gid,
+                    target_project_name_snapshot=target_project_name_snapshot,
+                )
+                self._log_message_result(
+                    "ignored",
+                    message_id,
+                    classification=classification,
+                    target_project_gid=target_project_gid,
+                )
                 summary["ignored"] += 1
                 continue
 
@@ -201,12 +229,32 @@ class GmailAutoTodoWorker:
                     assignee=self.settings.assignee,
                 )
             except AsanaTaskPublisherError as exc:
-                self.store.record_failed(message_id, thread_id, classification, str(exc))
-                self._log_message_result("failed", message_id, classification=classification, error=str(exc))
+                self.store.record_failed(
+                    message_id,
+                    thread_id,
+                    classification,
+                    str(exc),
+                    target_project_gid=target_project_gid,
+                    target_project_name_snapshot=target_project_name_snapshot,
+                )
+                self._log_message_result(
+                    "failed",
+                    message_id,
+                    classification=classification,
+                    error=str(exc),
+                    target_project_gid=target_project_gid,
+                )
                 summary["failed"] += 1
                 continue
 
-            self.store.record_created(message_id, thread_id, classification, task_gid)
+            self.store.record_created(
+                message_id,
+                thread_id,
+                classification,
+                task_gid,
+                target_project_gid=target_project_gid,
+                target_project_name_snapshot=target_project_name_snapshot,
+            )
             sender_value = self._sender_value_from_record(record)
             sender_error = self._sync_sender_field(task_gid, sender_value)
             if sender_error:
@@ -217,14 +265,16 @@ class GmailAutoTodoWorker:
                     asana_task_gid=task_gid,
                     sender_value=sender_value,
                     error=sender_error,
+                    target_project_gid=target_project_gid,
                 )
             else:
                 self._log_message_result(
-                    "created_with_sender_field",
+                    "created_new_asana_task_current_project",
                     message_id,
                     classification=classification,
                     asana_task_gid=task_gid,
                     sender_value=sender_value,
+                    target_project_gid=target_project_gid,
                 )
             summary["created"] += 1
         return summary
@@ -473,12 +523,15 @@ class GmailAutoTodoWorker:
         error: str = "",
         duplicate_task_gids: list[str] | None = None,
         sender_value: str = "",
+        target_project_gid: str = "",
     ) -> None:
         parts = [f"gmail auto todo result={outcome}", f"message_id={gmail_message_id}"]
         if classification:
             parts.append(f"classification={classification}")
         if asana_task_gid:
             parts.append(f"asana_task_gid={asana_task_gid}")
+        if target_project_gid:
+            parts.append(f"target_project_gid={target_project_gid}")
         if sender_value:
             parts.append(f"sender_value={sender_value!r}")
         if duplicate_task_gids:

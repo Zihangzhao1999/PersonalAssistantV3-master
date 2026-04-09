@@ -4,6 +4,7 @@ import React, { useEffect, useState } from "react";
 import Dashboard from "./pages/Dashboard";
 import Risks from "./pages/Risks";
 import Tasks from "./pages/Tasks";
+import MailReply from "./pages/MailReply";
 import Briefings from "./pages/Briefings";
 import Search from "./pages/Search";
 import Settings from "./pages/Settings";
@@ -18,6 +19,7 @@ const PAGE_TITLES: Record<string, string> = {
   dashboard: "Command Center",
   risks: "Risk Intelligence",
   tasks: "Task Operations",
+  "mail-reply": "Mail Reply",
   briefings: "Executive Briefings",
   search: "Knowledge Q&A",
   settings: "Workspace Settings",
@@ -63,6 +65,8 @@ export default function App() {
     content = <Risks refreshToken={refreshToken} />;
   } else if (page === "tasks") {
     content = <Tasks />;
+  } else if (page === "mail-reply") {
+    content = <MailReply refreshToken={refreshToken} />;
   } else if (page === "briefings") {
     content = <Briefings refreshToken={refreshToken} />;
   } else if (page === "search") {

@@ -136,11 +136,78 @@ class FormalStackTests(unittest.TestCase):
             formal_stack, "api_processes", return_value=[memory_api, reasoning_api, output_api]
         ), patch.object(formal_stack, "frontend_process", return_value=frontend), patch.object(
             formal_stack, "worker_processes", return_value=workers
-        ), patch.object(formal_stack, "is_port_listening", return_value=True), patch.object(
+        ), patch.object(formal_stack, "redis_runtime_health", return_value=(True, "ping and write probe succeeded")), patch.object(
             formal_stack, "http_is_ok", return_value=True
         ), patch.object(
             formal_stack, "worker_runtime_status", side_effect=[(False, "worker process is not running", None), (False, "worker process is not running", None)]
         ), patch.object(formal_stack, "backlog_targets", return_value=[]):
+            status_code = formal_stack.print_status(return_exit_code=True)
+
+        self.assertEqual(status_code, 1)
+
+    def test_print_status_fails_when_redis_is_not_writable(self):
+        redis_process = formal_stack.ManagedProcess(
+            key="redis",
+            display_name="Redis",
+            argv=["redis-server"],
+            cwd=self._temp_root,
+            out_log=self._temp_root / "redis.out.log",
+            err_log=self._temp_root / "redis.err.log",
+        )
+        memory_api = formal_stack.ManagedProcess(
+            key="memory",
+            display_name="Memory API",
+            argv=["python", "-m", "uvicorn"],
+            cwd=self._temp_root,
+            out_log=self._temp_root / "memory.out.log",
+            err_log=self._temp_root / "memory.err.log",
+            port=8000,
+            health_url="http://127.0.0.1:8000/health",
+        )
+        reasoning_api = formal_stack.ManagedProcess(
+            key="reasoning",
+            display_name="Reasoning API",
+            argv=["python", "-m", "uvicorn"],
+            cwd=self._temp_root,
+            out_log=self._temp_root / "reasoning.out.log",
+            err_log=self._temp_root / "reasoning.err.log",
+            port=8001,
+            health_url="http://127.0.0.1:8001/health",
+        )
+        output_api = formal_stack.ManagedProcess(
+            key="output",
+            display_name="Output API",
+            argv=["python", "-m", "uvicorn"],
+            cwd=self._temp_root,
+            out_log=self._temp_root / "output.out.log",
+            err_log=self._temp_root / "output.err.log",
+            port=8002,
+            health_url="http://127.0.0.1:8002/health",
+        )
+        frontend = formal_stack.ManagedProcess(
+            key="frontend-dev",
+            display_name="Frontend",
+            argv=["vite"],
+            cwd=self._temp_root,
+            out_log=self._temp_root / "frontend.out.log",
+            err_log=self._temp_root / "frontend.err.log",
+            port=3000,
+            health_url="http://127.0.0.1:3000",
+        )
+
+        with patch.object(formal_stack, "discover_python", return_value="python"), patch.object(
+            formal_stack, "discover_redis_server", return_value="redis-server"
+        ), patch.object(formal_stack, "redis_process", return_value=redis_process), patch.object(
+            formal_stack, "api_processes", return_value=[memory_api, reasoning_api, output_api]
+        ), patch.object(formal_stack, "frontend_process", return_value=frontend), patch.object(
+            formal_stack, "worker_processes", return_value=[]
+        ), patch.object(
+            formal_stack, "redis_runtime_health", return_value=(False, "write probe failed: MISCONF")
+        ), patch.object(
+            formal_stack, "http_is_ok", return_value=True
+        ), patch.object(
+            formal_stack, "backlog_targets", return_value=[]
+        ):
             status_code = formal_stack.print_status(return_exit_code=True)
 
         self.assertEqual(status_code, 1)
@@ -217,10 +284,20 @@ class FormalStackTests(unittest.TestCase):
             self.assertEqual(formal_stack.discover_python(), str(repo_venv_python))
 
     def test_worker_processes_include_gmail_auto_todo_when_enabled(self):
-        with patch.object(formal_stack, "load_gmail_auto_todo_settings", return_value=SimpleNamespace(enabled=True)):
+        with patch.object(formal_stack, "load_gmail_auto_todo_settings", return_value=SimpleNamespace(enabled=True)), patch.object(
+            formal_stack, "load_gmail_auto_reply_settings", return_value=SimpleNamespace(enabled=False)
+        ):
             workers = formal_stack.worker_processes("python")
 
         self.assertTrue(any(worker.key == "gmail-auto-todo" for worker in workers))
+
+    def test_worker_processes_include_gmail_auto_reply_when_enabled(self):
+        with patch.object(formal_stack, "load_gmail_auto_todo_settings", return_value=SimpleNamespace(enabled=False)), patch.object(
+            formal_stack, "load_gmail_auto_reply_settings", return_value=SimpleNamespace(enabled=True)
+        ):
+            workers = formal_stack.worker_processes("python")
+
+        self.assertTrue(any(worker.key == "gmail-auto-reply" for worker in workers))
 
     def test_start_frontend_falls_back_to_static_server_when_dev_server_is_unreachable(self):
         dev_process = formal_stack.ManagedProcess(
@@ -313,6 +390,40 @@ class FormalStackTests(unittest.TestCase):
             process = formal_stack.frontend_process()
 
         self.assertEqual(process.key, "frontend-static")
+
+    def test_redis_process_uses_project_port_and_disables_persistence(self):
+        redis_server = str(self._temp_root / "redis-server")
+        with patch.dict(os.environ, {"REDIS_URL": "redis://127.0.0.1:6380/15"}, clear=False):
+            process = formal_stack.redis_process(redis_server)
+
+        self.assertEqual(
+            process.argv,
+            [
+                redis_server,
+                "--bind",
+                "127.0.0.1",
+                "--port",
+                "6380",
+                "--save",
+                "",
+                "--appendonly",
+                "no",
+            ],
+        )
+        self.assertEqual(process.port, 6380)
+
+    def test_ensure_redis_running_rejects_unhealthy_external_redis_on_project_port(self):
+        with patch.dict(os.environ, {"REDIS_URL": "redis://127.0.0.1:6380/15"}, clear=False), patch.object(
+            formal_stack, "redis_runtime_health", return_value=(False, "write probe failed: MISCONF")
+        ), patch.object(
+            formal_stack, "discover_redis_server", return_value="redis-server"
+        ), patch.object(
+            formal_stack, "resolve_managed_process_pid", return_value=(None, "worker process is not running")
+        ), patch.object(
+            formal_stack, "is_port_listening", return_value=True
+        ):
+            with self.assertRaisesRegex(RuntimeError, "not healthy or writable"):
+                formal_stack.ensure_redis_running()
 
     def test_discover_redis_server_checks_macos_homebrew_locations(self):
         target = "/opt/homebrew/bin/redis-server"

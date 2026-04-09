@@ -4,7 +4,7 @@
 - 当前目录为仓库根目录
 - 已激活可用的 Python 环境，或仓库内存在 `.venv`
 - `output_layer/frontend` 已完成 `npm install`
-- Redis 已启动，默认地址为 `redis://127.0.0.1:6379/15`
+- Redis 已启动，默认地址为 `redis://127.0.0.1:6380/15`
 - 凭据已放到仓库内：
   - `secrets/agent-analysis.env`
   - `secrets/gmail/credentials.json`

@@ -33,21 +33,24 @@ class OutputCollectorServiceTests(unittest.TestCase):
         tasks_consumer = Mock()
         briefings_consumer = Mock()
         drafts_consumer = Mock()
+        mail_replies_consumer = Mock()
         risks_consumer.consume_available.return_value = [{"total_risks": 1}]
         tasks_consumer.consume_available.return_value = [{"tasks": []}]
         briefings_consumer.consume_available.return_value = []
         drafts_consumer.consume_available.return_value = []
+        mail_replies_consumer.consume_available.return_value = []
         collector.consumers = {
             "risks": risks_consumer,
             "tasks": tasks_consumer,
             "briefings": briefings_consumer,
             "drafts": drafts_consumer,
+            "mail_replies": mail_replies_consumer,
         }
         collector._handle_payload = Mock()
 
         processed = collector.refresh_for_request()
 
-        self.assertEqual(processed, {"risks": 1, "tasks": 1, "briefings": 0, "drafts": 0})
+        self.assertEqual(processed, {"risks": 1, "tasks": 1, "briefings": 0, "drafts": 0, "mail_replies": 0})
         collector._handle_payload.assert_any_call("risks", {"total_risks": 1})
         collector._handle_payload.assert_any_call("tasks", {"tasks": []})
         self.assertEqual(collector._handle_payload.call_count, 2)
@@ -61,13 +64,14 @@ class OutputCollectorServiceTests(unittest.TestCase):
             "tasks": consumer,
             "briefings": Mock(consume_available=Mock(return_value=[])),
             "drafts": Mock(consume_available=Mock(return_value=[])),
+            "mail_replies": Mock(consume_available=Mock(return_value=[])),
         }
         collector._started = True
         collector._handle_payload = Mock()
 
         processed = collector.refresh_for_request()
 
-        self.assertEqual(processed, {"risks": 0, "tasks": 0, "briefings": 0, "drafts": 0})
+        self.assertEqual(processed, {"risks": 0, "tasks": 0, "briefings": 0, "drafts": 0, "mail_replies": 0})
         consumer.consume_available.assert_not_called()
         collector._handle_payload.assert_not_called()
 

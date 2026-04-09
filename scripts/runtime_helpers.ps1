@@ -115,7 +115,7 @@ function Initialize-AgentRuntimeEnv {
 
     $env:PYTHONPATH = $RepoRoot
     if (-not $env:REDIS_URL) {
-        $env:REDIS_URL = "redis://127.0.0.1:6379/15"
+        $env:REDIS_URL = "redis://127.0.0.1:6380/15"
     }
     if (-not $env:PREFER_REDIS) {
         $env:PREFER_REDIS = "true"

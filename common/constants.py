@@ -15,5 +15,7 @@ CHANNEL_OUTPUT_TASKS = "output:tasks" # 任务输出通道
 CHANNEL_OUTPUT_BRIEFINGS = "output:briefings" # 战略简报输出通道
 CHANNEL_OUTPUT_EMAIL_DRAFTS = "output:email_drafts" # 邮件草稿输出通道
 
+CHANNEL_OUTPUT_MAIL_REPLIES = "output:mail_replies"
+
 SOURCE_CATEGORIES = ("email", "project", "document", "network", "crm")
 EMBEDDING_DIMENSIONS = 384

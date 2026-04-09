@@ -297,7 +297,7 @@ class GmailAutoTodoWorkerTests(unittest.TestCase):
         )
 
         summary = worker.process_once()
-        record = store.get_record("recover-001")
+        record = store.get_record("recover-001", target_project_gid="project")
 
         self.assertEqual(summary["created"], 0)
         self.assertEqual(summary["skipped"], 1)
@@ -339,7 +339,7 @@ class GmailAutoTodoWorkerTests(unittest.TestCase):
         )
 
         summary = worker.process_once()
-        record = store.get_record("recover-dup-001")
+        record = store.get_record("recover-dup-001", target_project_gid="project")
 
         self.assertEqual(summary["created"], 0)
         self.assertEqual(summary["skipped"], 1)
@@ -428,6 +428,53 @@ class GmailAutoTodoWorkerTests(unittest.TestCase):
 
         self.assertEqual(worker.asana_settings.project_gid, "resolved-launch-project")
         self.assertEqual(worker.resolved_asana_project_name, "Skylar Launch Plan")
+
+    def test_worker_creates_again_when_same_message_switches_to_new_project(self):
+        email_record = dict(SAMPLE_GMAIL_RECORD)
+        email_record.update(
+            {
+                "message_id": "project-switch-001",
+                "sender": "pm@customer-example.com",
+                "receiver": "owner@skylar.local",
+                "subject": "Urgent feature request for enterprise rollout",
+                "body": "Need a new reporting feature before 2026-04-10 for the rollout.",
+            }
+        )
+        store = self._store()
+        store.record_created(
+            "project-switch-001",
+            "thread-1",
+            "important_customer_requirement",
+            "asana-old-project",
+            target_project_gid="old-project",
+            target_project_name_snapshot="Old Project",
+        )
+        publisher = RecordingAsanaPublisher()
+        worker = GmailAutoTodoWorker(
+            settings=self.settings,
+            gmail_settings=self.gmail_settings,
+            asana_settings=AsanaSettings(
+                access_token="token",
+                project_gid="new-project",
+                max_results=50,
+                request_timeout_seconds=30,
+                project_name="Skylar Test",
+            ),
+            gmail_connector=GmailConnector(messages=[email_record]),
+            asana_publisher=publisher,
+            llm_adapter=DisabledLLMAdapter(),
+            store=store,
+        )
+
+        summary = worker.process_once()
+        old_record = store.get_record("project-switch-001", target_project_gid="old-project")
+        new_record = store.get_record("project-switch-001", target_project_gid="new-project")
+
+        self.assertEqual(summary["created"], 1)
+        self.assertEqual(len(publisher.calls), 1)
+        self.assertEqual(old_record["asana_task_gid"], "asana-old-project")
+        self.assertEqual(new_record["asana_task_gid"], "asana-1")
+        self.assertEqual(new_record["target_project_name_snapshot"], "Skylar Test")
 
 
 if __name__ == "__main__":

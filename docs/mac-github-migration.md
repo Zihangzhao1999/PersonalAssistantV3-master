@@ -13,6 +13,9 @@ The current full-stack launch path is designed to run on macOS:
   supported macOS wrappers.
 - Redis discovery already checks the common macOS locations
   `/opt/homebrew/bin/redis-server` and `/usr/local/bin/redis-server`.
+- Local development now defaults to a project-managed Redis at
+  `redis://127.0.0.1:6380/15`, so it does not depend on or reuse a system Redis
+  running on `6379`.
 
 The main non-blocking platform differences are:
 
@@ -93,6 +96,10 @@ The macOS stack launchers prefer the active virtual environment and repo-local
 `.venv` before falling back to `CONDA_PREFIX`, so an active conda base shell
 should not override the project interpreter.
 
+The local launchers start their own Redis instance on `127.0.0.1:6380` with
+Redis persistence disabled. That is intentional: Redis acts as a local stream
+bus, while the project state remains in SQLite and file-backed stores.
+
 Install the frontend dependencies:
 
 ```bash
@@ -127,6 +134,8 @@ minimum, confirm these are present before starting on the Mac:
 - `GMAIL_AUTO_TODO_ENABLED`
 - `GMAIL_AUTO_TODO_ASANA_PROJECT_NAME` for Gmail unread -> Asana automation
 - `GMAIL_AUTO_TODO_QUERY`
+- `GMAIL_AUTO_REPLY_ENABLED`
+- `GMAIL_AUTO_REPLY_QUERY`
 - `RSS_FEED_URLS`
 - `DASHSCOPE_API_KEY`
 
@@ -134,7 +143,11 @@ Safe transfer options include AirDrop, `scp`, an encrypted drive, or a private
 password manager attachment.
 
 If Gmail or Google Drive OAuth stops working on the Mac, regenerate the shared
-token on the Mac after the move.
+token on the Mac after the move. The shared token now needs enough scope for:
+
+- Gmail read and modify access
+- Gmail send access
+- Google Drive readonly access
 
 ## Fix shell script permissions
 

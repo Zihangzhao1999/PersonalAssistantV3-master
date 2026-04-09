@@ -15,6 +15,7 @@ import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable
+from urllib.parse import urlparse
 
 if __package__ in {None, ""}:
     import importlib.util
@@ -31,7 +32,7 @@ if __package__ in {None, ""}:
     bootstrap_spec.loader.exec_module(bootstrap_module)
     bootstrap_module.bootstrap_repo_imports(__file__, __package__)
 
-from common.config import load_gmail_auto_todo_settings, load_memory_layer_settings
+from common.config import load_gmail_auto_reply_settings, load_gmail_auto_todo_settings, load_memory_layer_settings
 from common.constants import DATA_DIR
 from common.runtime_env import load_standard_env_defaults, repository_root
 
@@ -40,10 +41,11 @@ LOG_DIR = DATA_DIR / "formal-runtime"
 FRONTEND_ROOT = REPO_ROOT / "output_layer" / "frontend"
 FRONTEND_DIST = FRONTEND_ROOT / "dist"
 DEFAULT_HOST = "127.0.0.1"
-DEFAULT_REDIS_PORT = 6379
+DEFAULT_REDIS_PORT = 6380
 DEFAULT_REDIS_DB = 15
 DEFAULT_REDIS_URL = f"redis://{DEFAULT_HOST}:{DEFAULT_REDIS_PORT}/{DEFAULT_REDIS_DB}"
 DEFAULT_FRONTEND_URL = f"http://{DEFAULT_HOST}:3000"
+LOCAL_REDIS_HOSTS = {"127.0.0.1", "localhost"}
 PYTHON_UTF8_ENV = {
     "PYTHONIOENCODING": "utf-8",
     "PYTHONUTF8": "1",
@@ -206,9 +208,17 @@ def command_trigger_perception() -> int:
 
 
 def ensure_redis_running() -> None:
-    if is_port_listening(DEFAULT_REDIS_PORT):
-        print(f"Redis already listening on port {DEFAULT_REDIS_PORT}.")
+    redis_url, redis_host, redis_port = redis_runtime_target()
+    redis_ok, detail = redis_runtime_health(redis_url)
+    if redis_ok:
+        print(f"Redis is healthy and writable at {redis_url}.")
         return
+    if not is_local_redis_runtime(redis_host):
+        raise RuntimeError(
+            "Configured Redis is not reachable or writable.\n"
+            f"  url: {redis_url}\n"
+            f"  detail: {detail}"
+        )
 
     redis_server = discover_redis_server()
     if redis_server is None:
@@ -216,23 +226,30 @@ def ensure_redis_running() -> None:
             "Unable to find a redis-server executable. Set REDIS_SERVER_BIN or install Redis on this machine."
         )
 
-    process = ManagedProcess(
-        key="redis",
-        display_name="Redis",
-        argv=[redis_server, "--port", str(DEFAULT_REDIS_PORT)],
-        cwd=REPO_ROOT,
-        out_log=LOG_DIR / "redis.out.log",
-        err_log=LOG_DIR / "redis.err.log",
-        port=DEFAULT_REDIS_PORT,
-    )
+    process = redis_process(redis_server)
+    managed_pid, _managed_detail = resolve_managed_process_pid(process)
+    if is_port_listening(redis_port, host=redis_host):
+        if managed_pid is not None:
+            print(f"Redis on {redis_url} is unhealthy; restarting the managed project instance.")
+            stop_process(process)
+            kill_processes_on_port(redis_port)
+            wait_for_ports_to_close((redis_port,), timeout_seconds=10)
+        else:
+            raise RuntimeError(
+                "The configured Redis port is already in use, but the instance is not healthy or writable.\n"
+                f"  url: {redis_url}\n"
+                f"  detail: {detail}\n"
+                f"Resolve the external Redis conflict or set REDIS_URL explicitly."
+            )
+
     start_process(process, process_env())
-    if not wait_for_port(DEFAULT_REDIS_PORT, timeout_seconds=30):
+    if not wait_for_redis(redis_url, timeout_seconds=30):
         raise RuntimeError(
-            "Redis failed to start on port 6379. Check logs:\n"
+            f"Redis failed to become healthy and writable at {redis_url}. Check logs:\n"
             f"  {process.out_log}\n"
             f"  {process.err_log}"
         )
-    print(f"Redis started on port {DEFAULT_REDIS_PORT}.")
+    print(f"Redis started at {redis_url}.")
 
 
 def start_apis() -> None:
@@ -311,11 +328,14 @@ def stop_frontend() -> None:
 
 
 def stop_project_redis() -> None:
+    _redis_url, redis_host, redis_port = redis_runtime_target()
+    if not is_local_redis_runtime(redis_host):
+        return
     process = redis_process(discover_redis_server())
     if read_pid(process) is None:
         return
     stop_process(process)
-    wait_for_ports_to_close((DEFAULT_REDIS_PORT,), timeout_seconds=10)
+    wait_for_ports_to_close((redis_port,), timeout_seconds=10)
 
 
 def run_input_oneshot() -> None:
@@ -364,8 +384,10 @@ def wait_for_frontend() -> None:
 def print_status(return_exit_code: bool = False) -> int:
     python = discover_python()
     worker_process_list = worker_processes(python)
+    redis_url, _redis_host, _redis_port = redis_runtime_target()
+    redis_ok, redis_detail = redis_runtime_health(redis_url)
     statuses = [
-        ("redis", f"tcp:{DEFAULT_REDIS_PORT}", is_port_listening(DEFAULT_REDIS_PORT), redis_process(discover_redis_server())),
+        ("redis", redis_url, redis_ok, redis_process(discover_redis_server()), redis_detail),
         ("memory", "http://127.0.0.1:8000/health", http_is_ok("http://127.0.0.1:8000/health"), api_processes(python)[0]),
         ("reasoning", "http://127.0.0.1:8001/health", http_is_ok("http://127.0.0.1:8001/health"), api_processes(python)[1]),
         ("output", "http://127.0.0.1:8002/health", http_is_ok("http://127.0.0.1:8002/health"), api_processes(python)[2]),
@@ -378,7 +400,7 @@ def print_status(return_exit_code: bool = False) -> int:
     print(f"Repository root: {REPO_ROOT}")
     print(f"Runtime logs:    {LOG_DIR}")
     all_ok = True
-    critical_names = {"memory", "reasoning", "output", "frontend"} | {process.key for process in worker_process_list}
+    critical_names = {"redis", "memory", "reasoning", "output", "frontend"} | {process.key for process in worker_process_list}
     for entry in statuses:
         if len(entry) == 4:
             name, target, ok, process = entry
@@ -486,6 +508,18 @@ def worker_processes(python: str) -> list[ManagedProcess]:
                 command_patterns=("reasoning_layer.main_gmail_asana",),
             )
         )
+    if load_gmail_auto_reply_settings().enabled:
+        processes.append(
+            ManagedProcess(
+                key="gmail-auto-reply",
+                display_name="Gmail Auto Reply",
+                argv=[python, "-m", "reasoning_layer.main_gmail_reply"],
+                cwd=REPO_ROOT,
+                out_log=LOG_DIR / "gmail-auto-reply.out.log",
+                err_log=LOG_DIR / "gmail-auto-reply.err.log",
+                command_patterns=("reasoning_layer.main_gmail_reply",),
+            )
+        )
     return processes
 
 
@@ -573,14 +607,26 @@ def frontend_dist_ready() -> bool:
 
 def redis_process(redis_server: str | None) -> ManagedProcess:
     command = redis_server or discover_redis_server() or "redis-server"
+    _redis_url, redis_host, redis_port = redis_runtime_target()
+    bind_host = DEFAULT_HOST if redis_host == "localhost" else redis_host
     return ManagedProcess(
         key="redis",
         display_name="Redis",
-        argv=[command, "--port", str(DEFAULT_REDIS_PORT)],
+        argv=[
+            command,
+            "--bind",
+            bind_host,
+            "--port",
+            str(redis_port),
+            "--save",
+            "",
+            "--appendonly",
+            "no",
+        ],
         cwd=REPO_ROOT,
         out_log=LOG_DIR / "redis.out.log",
         err_log=LOG_DIR / "redis.err.log",
-        port=DEFAULT_REDIS_PORT,
+        port=redis_port,
     )
 
 
@@ -764,6 +810,51 @@ def resolve_managed_process_pid(process: ManagedProcess) -> tuple[int | None, st
     return None, "worker process is not running"
 
 
+def redis_runtime_target() -> tuple[str, str, int]:
+    redis_url = os.getenv("REDIS_URL", DEFAULT_REDIS_URL)
+    parsed = urlparse(redis_url)
+    if parsed.scheme and parsed.scheme != "redis":
+        raise RuntimeError(f"Unsupported REDIS_URL scheme: {redis_url}")
+    host = parsed.hostname or DEFAULT_HOST
+    port = parsed.port or DEFAULT_REDIS_PORT
+    return redis_url, host, port
+
+
+def is_local_redis_runtime(host: str) -> bool:
+    return host.casefold() in LOCAL_REDIS_HOSTS
+
+
+def redis_runtime_health(redis_url: str) -> tuple[bool, str]:
+    try:
+        import redis
+    except ImportError:
+        return False, "python package 'redis' is not installed"
+
+    try:
+        client = redis.Redis.from_url(redis_url, decode_responses=True)
+        client.ping()
+    except Exception as exc:
+        return False, f"ping failed: {exc}"
+
+    probe_key = f"agent-analysis:health:{os.getpid()}:{time.time_ns()}"
+    try:
+        client.set(probe_key, "1", ex=5)
+        client.delete(probe_key)
+    except Exception as exc:
+        return False, f"write probe failed: {exc}"
+    return True, "ping and write probe succeeded"
+
+
+def wait_for_redis(redis_url: str, timeout_seconds: int) -> bool:
+    deadline = time.time() + timeout_seconds
+    while time.time() < deadline:
+        ok, _detail = redis_runtime_health(redis_url)
+        if ok:
+            return True
+        time.sleep(0.5)
+    return False
+
+
 def wait_for_workers(timeout_seconds: int = 15, stable_seconds: float = 3.0) -> None:
     failures: list[tuple[str, Path, Path]] = []
     for process in worker_processes(discover_python()):
@@ -810,7 +901,9 @@ def pid_matches_process(pid: int, process: ManagedProcess) -> bool | None:
     if not command_line:
         return None
     normalized_command = normalize_command_line(command_line)
-    expected_patterns = tuple(process.command_patterns) or tuple(process.argv[1:])
+    expected_patterns = tuple(pattern for pattern in process.command_patterns if pattern) or tuple(
+        argument for argument in process.argv[1:] if argument
+    )
     if not expected_patterns:
         return None
     return any(normalize_command_line(pattern) in normalized_command for pattern in expected_patterns)

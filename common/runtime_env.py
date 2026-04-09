@@ -141,7 +141,7 @@ def load_standard_env_defaults() -> None:
 
     load_runtime_environment()
     reconcile_repository_file_env()
-    os.environ.setdefault("REDIS_URL", "redis://127.0.0.1:6379/15")
+    os.environ.setdefault("REDIS_URL", "redis://127.0.0.1:6380/15")
     os.environ.setdefault("PREFER_REDIS", "true")
     os.environ.setdefault("INPUT_REDIS_URL", os.environ["REDIS_URL"])
     os.environ.setdefault("OUTPUT_REDIS_URL", os.environ["REDIS_URL"])

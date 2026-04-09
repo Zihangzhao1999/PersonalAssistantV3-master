@@ -15,6 +15,7 @@ const ITEMS = [
   { key: "dashboard", label: "Dashboard" },
   { key: "risks", label: "Risks" },
   { key: "tasks", label: "Tasks" },
+  { key: "mail-reply", label: "Mail Reply" },
   { key: "briefings", label: "Briefings" },
   { key: "search", label: "Knowledge Q&A" },
   { key: "settings", label: "Settings" }
@@ -35,6 +36,11 @@ const PAGE_META: Record<string, { eyebrow: string; title: string; description: s
     eyebrow: "Execution flow",
     title: "Task operations board",
     description: "Review ownership, deadlines, and reminders in a task surface designed for fast scanning and prioritization.",
+  },
+  "mail-reply": {
+    eyebrow: "Inbox follow-up",
+    title: "Mail reply studio",
+    description: "Review AI-generated Gmail reply drafts, refine the message, and send back into the original thread only when you are ready.",
   },
   briefings: {
     eyebrow: "Leadership briefings",

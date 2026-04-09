@@ -4,7 +4,12 @@ import os
 import unittest
 from unittest.mock import patch
 
-from common.config import load_gmail_auto_todo_asana_settings, load_gmail_auto_todo_settings, load_gmail_settings
+from common.config import (
+    load_gmail_auto_reply_settings,
+    load_gmail_auto_todo_asana_settings,
+    load_gmail_auto_todo_settings,
+    load_gmail_settings,
+)
 
 
 class GmailQueryConfigTests(unittest.TestCase):
@@ -31,6 +36,19 @@ class GmailQueryConfigTests(unittest.TestCase):
             settings = load_gmail_auto_todo_settings()
 
         self.assertEqual(settings.query, "in:inbox is:unread label:starred")
+
+    def test_gmail_auto_reply_defaults_to_primary_unread_inbox(self):
+        with patch.dict(os.environ, {}, clear=True):
+            settings = load_gmail_auto_reply_settings()
+
+        self.assertEqual(settings.query, "in:inbox category:primary is:unread")
+        self.assertFalse(settings.enabled)
+
+    def test_gmail_auto_reply_still_respects_explicit_query_override(self):
+        with patch.dict(os.environ, {"GMAIL_AUTO_REPLY_QUERY": "label:customer is:unread"}, clear=True):
+            settings = load_gmail_auto_reply_settings()
+
+        self.assertEqual(settings.query, "label:customer is:unread")
 
     def test_gmail_auto_todo_asana_settings_require_project_name_and_do_not_fallback_to_default_gid(self):
         with patch.dict(

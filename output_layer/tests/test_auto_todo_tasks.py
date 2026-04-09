@@ -135,7 +135,7 @@ class AutoTodoTaskViewServiceTests(unittest.TestCase):
         )
 
     def test_returns_only_created_tasks_from_target_project(self):
-        self.store.record_created("msg-created", "thread-1", "important_meeting", "asana-1")
+        self.store.record_created("msg-created", "thread-1", "important_meeting", "asana-1", target_project_gid="project-1")
         self.store.record_ignored("msg-ignored", "thread-2", "ignore", "not relevant")
         provider = FakeAsanaProvider(
             tasks={
@@ -173,7 +173,7 @@ class AutoTodoTaskViewServiceTests(unittest.TestCase):
         self.assertEqual(payload["reminder_summary"]["due_soon"], 1)
 
     def test_sender_falls_back_to_from_line_when_custom_field_is_missing(self):
-        self.store.record_created("msg-created", "thread-1", "important_meeting", "asana-8")
+        self.store.record_created("msg-created", "thread-1", "important_meeting", "asana-8", target_project_gid="project-1")
         provider = FakeAsanaProvider(
             tasks={
                 "asana-8": {
@@ -204,7 +204,7 @@ class AutoTodoTaskViewServiceTests(unittest.TestCase):
         self.assertEqual(payload["tasks"][0]["sender"], "Bob Smith")
 
     def test_completed_tasks_are_hidden_by_default_and_returned_when_requested(self):
-        self.store.record_created("msg-complete", "thread-1", "important_customer_requirement", "asana-2")
+        self.store.record_created("msg-complete", "thread-1", "important_customer_requirement", "asana-2", target_project_gid="project-1")
         provider = FakeAsanaProvider(
             tasks={
                 "asana-2": {
@@ -239,7 +239,7 @@ class AutoTodoTaskViewServiceTests(unittest.TestCase):
         self.assertEqual(included["tasks"][0]["due_status"], "none")
 
     def test_missing_asana_tasks_are_silently_skipped(self):
-        self.store.record_created("msg-missing", "thread-1", "important_meeting", "asana-missing")
+        self.store.record_created("msg-missing", "thread-1", "important_meeting", "asana-missing", target_project_gid="project-1")
         provider = FakeAsanaProvider(errors={"asana-missing": ConnectorError("asana api error 404: missing task")})
         service = self._service(
             asana_settings=AsanaSettings(
@@ -258,7 +258,13 @@ class AutoTodoTaskViewServiceTests(unittest.TestCase):
         self.assertEqual(payload["reminder_summary"]["requires_attention"], 0)
 
     def test_project_name_resolution_is_used_when_gid_is_missing(self):
-        self.store.record_created("msg-project-name", "thread-1", "important_meeting", "asana-4")
+        self.store.record_created(
+            "msg-project-name",
+            "thread-1",
+            "important_meeting",
+            "asana-4",
+            target_project_gid="project-resolved",
+        )
         resolver = RecordingResolver(
             ResolvedAsanaProject(
                 project_gid="project-resolved",
@@ -301,7 +307,7 @@ class AutoTodoTaskViewServiceTests(unittest.TestCase):
         self.assertEqual(payload["tasks"][0]["due_status"], "high_priority")
 
     def test_missing_project_name_raises_clear_configuration_error(self):
-        self.store.record_created("msg-created", "thread-1", "important_meeting", "asana-1")
+        self.store.record_created("msg-created", "thread-1", "important_meeting", "asana-1", target_project_gid="project-1")
         provider = FakeAsanaProvider(tasks={})
         service = self._service(
             asana_settings=AsanaSettings(
@@ -318,8 +324,81 @@ class AutoTodoTaskViewServiceTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "GMAIL_AUTO_TODO_ASANA_PROJECT_NAME"):
             service.get_tasks_payload()
 
+    def test_only_current_project_records_are_returned(self):
+        self.store.record_created("msg-shared", "thread-1", "important_meeting", "asana-old", target_project_gid="project-old")
+        self.store.record_created("msg-shared", "thread-1", "important_meeting", "asana-new", target_project_gid="project-new")
+        provider = FakeAsanaProvider(
+            tasks={
+                "asana-old": {
+                    "gid": "asana-old",
+                    "name": "Old project task",
+                    "notes": "Task notes",
+                    "permalink_url": "https://app.asana.com/0/1/old",
+                    "completed": False,
+                    "due_on": "",
+                    "assignee": {},
+                    "memberships": [{"project": {"gid": "project-old", "name": "Old Project"}}],
+                },
+                "asana-new": {
+                    "gid": "asana-new",
+                    "name": "New project task",
+                    "notes": "Task notes",
+                    "permalink_url": "https://app.asana.com/0/1/new",
+                    "completed": False,
+                    "due_on": "",
+                    "assignee": {},
+                    "memberships": [{"project": {"gid": "project-new", "name": "New Project"}}],
+                },
+            }
+        )
+        service = self._service(
+            asana_settings=AsanaSettings(
+                access_token="token",
+                project_gid="project-new",
+                max_results=50,
+                request_timeout_seconds=30,
+            ),
+            provider=provider,
+            gmail_provider=FakeGmailProvider({"msg-shared": (True, True)}),
+        )
+
+        payload = service.get_tasks_payload(include_completed=True)
+
+        self.assertEqual([task["asana_task_gid"] for task in payload["tasks"]], ["asana-new"])
+
+    def test_legacy_records_are_still_visible_when_task_belongs_to_current_project(self):
+        self.store.record_created("msg-legacy", "thread-1", "important_meeting", "asana-legacy")
+        provider = FakeAsanaProvider(
+            tasks={
+                "asana-legacy": {
+                    "gid": "asana-legacy",
+                    "name": "Legacy current-project task",
+                    "notes": "Task notes",
+                    "permalink_url": "https://app.asana.com/0/1/legacy",
+                    "completed": False,
+                    "due_on": "",
+                    "assignee": {},
+                    "memberships": [{"project": {"gid": "project-1", "name": "Skylar Launch Plan"}}],
+                }
+            }
+        )
+        service = self._service(
+            asana_settings=AsanaSettings(
+                access_token="token",
+                project_gid="project-1",
+                max_results=50,
+                request_timeout_seconds=30,
+            ),
+            provider=provider,
+            gmail_provider=FakeGmailProvider({"msg-legacy": (True, True)}),
+        )
+
+        payload = service.get_tasks_payload(include_completed=True)
+
+        self.assertEqual([task["asana_task_gid"] for task in payload["tasks"]], ["asana-legacy"])
+
     def test_tasks_hide_when_source_gmail_message_is_read(self):
-        self.store.record_created("msg-read", "thread-1", "important_meeting", "asana-5")
+        self.store.record_created("msg-read", "thread-1", "important_meeting", "asana-5", target_project_gid="project-1")
         provider = FakeAsanaProvider(
             tasks={
                 "asana-5": {
@@ -350,7 +429,7 @@ class AutoTodoTaskViewServiceTests(unittest.TestCase):
         self.assertEqual(payload["tasks"], [])
 
     def test_tasks_hide_when_source_gmail_message_is_not_primary(self):
-        self.store.record_created("msg-promo", "thread-1", "important_meeting", "asana-7")
+        self.store.record_created("msg-promo", "thread-1", "important_meeting", "asana-7", target_project_gid="project-1")
         provider = FakeAsanaProvider(
             tasks={
                 "asana-7": {
@@ -381,7 +460,7 @@ class AutoTodoTaskViewServiceTests(unittest.TestCase):
         self.assertEqual(payload["tasks"], [])
 
     def test_tasks_hide_when_source_gmail_lookup_fails(self):
-        self.store.record_created("msg-error", "thread-1", "important_customer_requirement", "asana-6")
+        self.store.record_created("msg-error", "thread-1", "important_customer_requirement", "asana-6", target_project_gid="project-1")
         provider = FakeAsanaProvider(
             tasks={
                 "asana-6": {

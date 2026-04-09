@@ -16,6 +16,8 @@ class WebFormatter:
             return briefing.get("title", "Strategic briefing")
         if output_type == "drafts":
             return f"{len(payload.get('drafts', []))} email drafts ready for review"
+        if output_type == "mail_replies":
+            return f"{len(payload.get('drafts', []))} Gmail reply drafts ready for review"
         return output_type.replace("_", " ").title()
 
     def _items(self, output_type: str, payload: dict) -> list[dict]:
@@ -59,6 +61,15 @@ class WebFormatter:
                 }
                 for draft in payload.get("drafts", [])[:5]
             ]
+        if output_type == "mail_replies":
+            return [
+                {
+                    "title": draft.get("subject", "Mail reply"),
+                    "recipient": draft.get("sender_name") or draft.get("sender_email") or "unknown sender",
+                    "status": draft.get("status"),
+                }
+                for draft in payload.get("drafts", [])[:5]
+            ]
         return []
 
     def format(self, output_type: str, payload: dict) -> dict:
@@ -73,6 +84,8 @@ class WebFormatter:
             summary = briefing.get("summary", "")[:240]
         elif output_type == "drafts":
             summary = f"{len(payload.get('drafts', []))} email drafts ready"
+        elif output_type == "mail_replies":
+            summary = f"{len(payload.get('drafts', []))} Gmail reply drafts ready"
         return {
             "output_type": output_type,
             "title": output_type.replace("_", " ").title(),

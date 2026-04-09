@@ -5,6 +5,7 @@ import html
 import json
 import re
 from datetime import datetime, timezone
+from email.message import EmailMessage
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any, Callable
@@ -15,7 +16,11 @@ from .base import BaseConnector, ConnectorError
 
 
 class GmailConnector(BaseConnector):
-    SCOPES = ["https://www.googleapis.com/auth/gmail.readonly"]
+    READONLY_SCOPE = "https://www.googleapis.com/auth/gmail.readonly"
+    MODIFY_SCOPE = "https://www.googleapis.com/auth/gmail.modify"
+    SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send"
+    FULL_MAIL_SCOPE = "https://mail.google.com/"
+    SCOPES = [MODIFY_SCOPE, SEND_SCOPE]
 
     def __init__(self, provider: Any | Callable[[str | None], list[dict]] | None = None, **config):
         super().__init__(name="gmail", source_category="email", config=config)
@@ -38,6 +43,14 @@ class GmailConnector(BaseConnector):
             provider = self._build_provider()
             return self._sender_from_metadata(provider.get_message_metadata(message_id))
         raise ConnectorError("gmail provider does not support sender lookup")
+
+    def get_message_header_map(self, message_id: str) -> dict[str, str]:
+        if self.provider is not None and hasattr(self.provider, "get_message_header_map"):
+            return self.provider.get_message_header_map(message_id)
+        if self._has_api_config():
+            provider = self._build_provider()
+            return provider.get_message_header_map(message_id)
+        raise ConnectorError("gmail provider does not support metadata lookup")
 
     def _has_api_config(self) -> bool:
         return bool(self.config.get("client_secret_file") and self.config.get("token_file"))
@@ -224,10 +237,42 @@ class GmailAPIProvider:
         except Exception:
             return
         scopes = payload.get("scopes")
-        if scopes and GmailConnector.SCOPES[0] not in scopes:
+        if scopes and not GmailAPIProvider._has_any_scope(
+            scopes,
+            GmailConnector.READONLY_SCOPE,
+            GmailConnector.MODIFY_SCOPE,
+            GmailConnector.FULL_MAIL_SCOPE,
+        ):
             raise ConnectorError(
-                "gmail token does not include gmail.readonly; please re-import the shared token.json with both Gmail and Google Drive readonly scopes"
+                "gmail token does not include a readable Gmail scope; please re-import the shared token.json with Gmail read/send/modify and Google Drive readonly scopes"
             )
+
+    @staticmethod
+    def ensure_reply_capabilities(token_file: str) -> None:
+        try:
+            payload = json.loads(Path(token_file).read_text(encoding="utf-8"))
+        except Exception:
+            return
+        scopes = payload.get("scopes") or []
+        has_modify = GmailAPIProvider._has_any_scope(
+            scopes,
+            GmailConnector.MODIFY_SCOPE,
+            GmailConnector.FULL_MAIL_SCOPE,
+        )
+        has_send = GmailAPIProvider._has_any_scope(
+            scopes,
+            GmailConnector.SEND_SCOPE,
+            GmailConnector.FULL_MAIL_SCOPE,
+        )
+        if not (has_modify and has_send):
+            raise ConnectorError(
+                "gmail token does not include reply permissions; please re-import the shared token.json with Gmail read/send/modify and Google Drive readonly scopes"
+            )
+
+    @staticmethod
+    def _has_any_scope(scopes: list[str], *candidates: str) -> bool:
+        normalized = {str(scope).strip() for scope in scopes if scope}
+        return any(candidate in normalized for candidate in candidates)
 
     def list_message_refs(self, cursor: str | None, query: str, max_results: int) -> tuple[list[dict[str, Any]], str | None]:
         try:
@@ -263,6 +308,16 @@ class GmailAPIProvider:
         except Exception as exc:
             raise ConnectorError(f"failed to fetch gmail message metadata {message_id}: {exc}") from exc
 
+    def get_message_header_map(self, message_id: str) -> dict[str, str]:
+        payload = self.get_message_metadata(message_id)
+        mapped: dict[str, str] = {}
+        for header in (payload.get("payload") or {}).get("headers") or []:
+            name = sanitize_text(header.get("name", "")).strip().lower()
+            value = sanitize_text(header.get("value", "")).strip()
+            if name and name not in mapped:
+                mapped[name] = value
+        return mapped
+
     def get_message_label_ids(self, message_id: str) -> set[str]:
         payload = self.get_message_metadata(message_id)
         return {str(label).strip().upper() for label in (payload.get("labelIds") or [])}
@@ -281,3 +336,50 @@ class GmailAPIProvider:
     def is_message_unread_and_primary(self, message_id: str) -> bool:
         label_ids = self.get_message_label_ids(message_id)
         return "UNREAD" in label_ids and self.PRIMARY_LABEL in label_ids
+
+    def send_reply(
+        self,
+        *,
+        gmail_message_id: str,
+        gmail_thread_id: str,
+        to_email: str,
+        subject: str,
+        body: str,
+    ) -> dict[str, Any]:
+        recipient = sanitize_text(to_email).strip()
+        if not recipient:
+            raise ConnectorError("gmail reply recipient is required")
+        header_map = self.get_message_header_map(gmail_message_id)
+        original_message_id = sanitize_text(header_map.get("message-id", "")).strip()
+        references = sanitize_text(header_map.get("references", "")).strip()
+
+        message = EmailMessage()
+        message["To"] = recipient
+        message["Subject"] = sanitize_text(subject).strip()
+        if original_message_id:
+            message["In-Reply-To"] = original_message_id
+            reference_value = " ".join(part for part in (references, original_message_id) if part).strip()
+            if reference_value:
+                message["References"] = reference_value
+        message.set_content(sanitize_text(body))
+        raw_message = base64.urlsafe_b64encode(message.as_bytes()).decode("ascii")
+        try:
+            return (
+                self.service.users()
+                .messages()
+                .send(userId="me", body={"raw": raw_message, "threadId": gmail_thread_id})
+                .execute()
+            )
+        except Exception as exc:
+            raise ConnectorError(f"failed to send gmail reply for {gmail_message_id}: {exc}") from exc
+
+    def mark_message_as_read(self, message_id: str) -> None:
+        try:
+            (
+                self.service.users()
+                .messages()
+                .modify(userId="me", id=message_id, body={"removeLabelIds": ["UNREAD"]})
+                .execute()
+            )
+        except Exception as exc:
+            raise ConnectorError(f"failed to mark gmail message as read {message_id}: {exc}") from exc

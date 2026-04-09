@@ -56,11 +56,13 @@ class AutoTodoTaskViewService:
             )
 
     def get_tasks_payload(self, *, include_completed: bool = False) -> dict[str, Any]:
-        created_records = self.state_store.list_created_records()
+        target_project_gid = self._resolve_target_project_gid()
+        created_records = self.state_store.list_created_records(
+            target_project_gid=target_project_gid,
+            include_legacy=True,
+        )
         if not created_records:
             return {"tasks": [], "reminder_summary": dict(_EMPTY_REMINDER_SUMMARY)}
-
-        target_project_gid = self._resolve_target_project_gid()
         provider = self._get_asana_provider()
         tasks: list[dict[str, Any]] = []
 
