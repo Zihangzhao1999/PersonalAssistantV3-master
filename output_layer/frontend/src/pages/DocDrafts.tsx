@@ -32,10 +32,22 @@ export default function DocDrafts({ refreshToken }: { refreshToken: number }) {
     setConfirmingIds((prev) => ({ ...prev, [draft.id]: true }));
     try {
       const result = await confirmDocDraft(draft.id, {
-        drive_file_id: "pending",
-        drive_file_link: "pending",
+        drive_file_id: "",
+        drive_file_link: "",
       });
-      message.success("Document created in Google Drive.");
+      // Show success with Drive link
+      const link = result?.drive_result?.drive_file_link;
+      if (link) {
+        message.success({
+          content: (
+            <span>
+              Document created! <a href={link} target="_blank" rel="noopener noreferrer">Open in Google Drive</a>
+            </span>
+          ),
+        });
+      } else {
+        message.success("Document created in Google Drive.");
+      }
       await loadDrafts();
     } catch (requestError) {
       message.error(formatApiError(requestError, "Unable to confirm the document draft."));
