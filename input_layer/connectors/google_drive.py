@@ -81,9 +81,25 @@ class GoogleDriveConnector(BaseConnector):
     def create_document(self, title: str, content: str, folder_id: str | None = None) -> dict[str, Any]:
         """Create a new Google Docs document."""
         provider = self.provider or self._build_provider()
+        resolved_folder = self._resolve_folder_id(folder_id)
+        return provider.create_google_doc(title, content, resolved_folder)
+
+    def _resolve_folder_id(self, folder_name_or_id: str | None) -> str | None:
+        """Resolve a folder name to ID. If already an ID, return as-is."""
+        if not folder_name_or_id:
+            return self.config.get("folder_id")
+        if not folder_name_or_id.strip():
+            return self.config.get("folder_id")
+        # Check if it looks like a Drive folder ID (33-char alphanumeric)
+        if len(folder_name_or_id) > 20 and "/" not in folder_name_or_id:
+            return folder_name_or_id  # Assume it's an ID
+        # Try to resolve name to ID
+        provider = self.provider or self._build_provider()
+        folder_id = provider.find_folder_by_name(folder_name_or_id)
         if folder_id:
-            return provider.create_google_doc(title, content, folder_id)
-        return provider.create_google_doc(title, content, self.config.get("folder_id"))
+            return folder_id
+        # Fall back to configured folder_id
+        return self.config.get("folder_id")
 
     def _build_provider(self):
         client_secret_file = self.config.get("client_secret_file")
@@ -333,6 +349,23 @@ class GoogleDriveAPIProvider:
         if isinstance(payload, bytes):
             return payload
         return str(payload).encode("utf-8", errors="ignore")
+
+    def find_folder_by_name(self, folder_name: str) -> str | None:
+        """Find a Drive folder by name and return its ID, or None if not found."""
+        try:
+            response = self.service.files().list(
+                q=f"name='{folder_name}' and mimeType='{self.FOLDER_MIME}' and trashed=false",
+                spaces="drive",
+                fields="files(id, name)",
+                includeItemsFromAllDrives=True,
+                supportsAllDrives=True,
+            ).execute()
+            files = response.get("files", [])
+            if files:
+                return files[0].get("id")
+            return None
+        except Exception:
+            return None
 
     def create_google_doc(self, title: str, content: str, folder_id: str | None = None) -> dict[str, Any]:
         """Create a new Google Docs document with the given title and text content."""
