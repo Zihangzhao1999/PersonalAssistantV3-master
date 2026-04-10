@@ -307,6 +307,29 @@ def load_gmail_auto_reply_settings() -> GmailAutoReplySettings:
     )
 
 
+@dataclass(frozen=True)
+class GmailAutoDocSettings:
+    enabled: bool
+    interval_minutes: int
+    query: str
+    max_results: int
+    draft_folder_id: str | None
+    database_path: str
+
+
+def load_gmail_auto_doc_settings() -> GmailAutoDocSettings:
+    """Load the Gmail document auto-generate settings."""
+    data_dir = os.getenv("APP_DATA_DIR", "data")
+    return GmailAutoDocSettings(
+        enabled=_env_bool("GMAIL_AUTO_DOC_ENABLED", False),
+        interval_minutes=max(1, _env_int("GMAIL_AUTO_DOC_INTERVAL_MINUTES", 30)),
+        query=os.getenv("GMAIL_AUTO_DOC_QUERY", "in:inbox category:primary is:unread"),
+        max_results=max(1, _env_int("GMAIL_AUTO_DOC_MAX_RESULTS", 10)),
+        draft_folder_id=os.getenv("GMAIL_AUTO_DOC_DRAFT_FOLDER_ID"),
+        database_path=os.getenv("GMAIL_AUTO_DOC_DATABASE_PATH", os.path.join(data_dir, "gmail_auto_doc.db")),
+    )
+
+
 def load_rss_settings() -> RSSSettings:
     """Load RSS connector settings from environment variables."""
     return RSSSettings(
