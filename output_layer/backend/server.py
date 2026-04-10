@@ -334,8 +334,34 @@ def create_handler(
             except KeyError as exc:
                 write_json_response(self, {"error": str(exc)}, HTTPStatus.NOT_FOUND)
                 return
-            drive_result = payload.get("drive_result", {})
-            confirmed = collector.store.confirm_doc_draft(draft_id, drive_result)
+
+            # Create the actual Drive document
+            from common.config import load_gmail_auto_doc_settings, load_google_drive_settings
+            from input_layer.connectors.google_drive import GoogleDriveConnector
+
+            doc_settings = load_gmail_auto_doc_settings()
+            drive_settings = load_google_drive_settings()
+
+            title = f"解决方案: {draft.get('email_ref', {}).get('subject', '无标题')[:100]}"
+            content = draft.get("generated_content", "")
+            folder_id = doc_settings.draft_folder_id
+
+            try:
+                drive_connector = GoogleDriveConnector(
+                    client_secret_file=drive_settings.client_secret_file,
+                    token_file=drive_settings.token_file,
+                    folder_id=drive_settings.folder_id,
+                )
+                drive_result = drive_connector.create_document(title, content, folder_id)
+            except Exception as exc:
+                write_json_response(self, {"error": f"Failed to create Drive document: {exc}"}, HTTPStatus.INTERNAL_SERVER_ERROR)
+                return
+
+            # Now confirm with the real result
+            confirmed = collector.store.confirm_doc_draft(draft_id, {
+                "drive_file_id": drive_result.get("id", ""),
+                "drive_file_link": drive_result.get("web_view_link", ""),
+            })
             write_json_response(self, confirmed)
 
         def _handle_doc_draft_reject(self, draft_id: str) -> None:
@@ -468,9 +494,33 @@ def create_fastapi_app(
     def confirm_doc_draft(draft_id: str, payload: dict):
         collector.refresh_for_request()
         try:
-            return collector.store.confirm_doc_draft(draft_id, payload.get("drive_result", {}))
+            draft = collector.store.get_doc_draft(draft_id)
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc))
+
+        from common.config import load_gmail_auto_doc_settings, load_google_drive_settings
+        from input_layer.connectors.google_drive import GoogleDriveConnector
+
+        doc_settings = load_gmail_auto_doc_settings()
+        drive_settings = load_google_drive_settings()
+
+        title = f"解决方案: {draft.get('email_ref', {}).get('subject', '无标题')[:100]}"
+        content = draft.get("generated_content", "")
+
+        try:
+            drive_connector = GoogleDriveConnector(
+                client_secret_file=drive_settings.client_secret_file,
+                token_file=drive_settings.token_file,
+                folder_id=drive_settings.folder_id,
+            )
+            drive_result = drive_connector.create_document(title, content, doc_settings.draft_folder_id)
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"Failed to create Drive document: {exc}")
+
+        return collector.store.confirm_doc_draft(draft_id, {
+            "drive_file_id": drive_result.get("id", ""),
+            "drive_file_link": drive_result.get("web_view_link", ""),
+        })
 
     @app.post("/api/doc-drafts/{draft_id}/reject")
     def reject_doc_draft(draft_id: str):
