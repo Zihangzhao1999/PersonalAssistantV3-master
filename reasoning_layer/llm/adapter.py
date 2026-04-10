@@ -241,6 +241,57 @@ class LLMAdapter:
         )
         return payload
 
+    def generate_document_draft(self, email_record: dict, matched_docs: list[dict]) -> str:
+        """Generate a solution document draft from an email and matched product docs.
+
+        Args:
+            email_record: dict with keys sender, subject, body, timestamp
+            matched_docs: list of dicts with keys file_name, text, web_view_link
+
+        Returns:
+            Markdown-formatted document content string.
+        """
+        doc_context = "\n\n".join(
+            f"=== Document: {doc.get('file_name', 'Unknown')} ===\n{doc.get('text', '')[:3000]}"
+            for doc in matched_docs[:3]
+        ) or "No relevant product documents found."
+
+        messages = [
+            {
+                "role": "system",
+                "content": (
+                    "You generate professional customer solution documents in Chinese Markdown format. "
+                    "Use this exact structure:\n"
+                    "# 客户需求解决方案\n\n"
+                    "## 需求摘要\n"
+                    "[Summarize the customer's request clearly]\n\n"
+                    "## 相关产品\n"
+                    "[List matched products with Drive links]\n\n"
+                    "## 解决方案\n"
+                    "[Detailed solution based on the matched product docs]\n\n"
+                    "## 报价建议（可选）\n"
+                    "[Pricing guidance if available from the documents]\n\n"
+                    "---\n"
+                    "原始邮件: [From] [时间]\n"
+                    "参考文档: [Drive link list]\n"
+                    "Do not invent information not present in the source documents. "
+                    "Keep the solution section detailed and actionable."
+                ).strip(),
+            },
+            {
+                "role": "user",
+                "content": (
+                    f"Customer email:\n"
+                    f"From: {email_record.get('sender', '')}\n"
+                    f"Subject: {email_record.get('subject', '')}\n"
+                    f"Timestamp: {email_record.get('timestamp', '')}\n\n"
+                    f"Email body:\n{str(email_record.get('body', '') or '')[:4000]}\n\n"
+                    f"Matched product documents:\n{doc_context}"
+                ),
+            },
+        ]
+        return self.client.chat(messages)
+
     def _chat_json(self, messages: list[dict[str, str]], required_string_fields: list[str] | None = None, list_fields: list[str] | None = None) -> dict:
         raw = self.client.chat(messages)
         payload = self._parse_json_payload(raw)
