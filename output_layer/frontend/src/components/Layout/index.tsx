@@ -16,6 +16,7 @@ const ITEMS = [
   { key: "risks", label: "Risks" },
   { key: "tasks", label: "Tasks" },
   { key: "mail-reply", label: "Mail Reply" },
+  { key: "doc-drafts", label: "Doc Drafts" },
   { key: "briefings", label: "Briefings" },
   { key: "search", label: "Knowledge Q&A" },
   { key: "settings", label: "Settings" }
@@ -41,6 +42,11 @@ const PAGE_META: Record<string, { eyebrow: string; title: string; description: s
     eyebrow: "Inbox follow-up",
     title: "Mail reply studio",
     description: "Review AI-generated Gmail reply drafts, refine the message, and send back into the original thread only when you are ready.",
+  },
+  "doc-drafts": {
+    eyebrow: "Document generation",
+    title: "Document Drafts",
+    description: "Review AI-generated solution documents matched from your Gmail and Drive.",
   },
   briefings: {
     eyebrow: "Leadership briefings",
