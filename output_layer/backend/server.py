@@ -118,6 +118,17 @@ def create_handler(
             if parsed.path == "/api/mail-replies":
                 write_json_response(self, collector.store.get_mail_replies())
                 return
+            if parsed.path == "/api/doc-drafts":
+                write_json_response(self, collector.store.get_doc_drafts())
+                return
+            if parsed.path.startswith("/api/doc-drafts/"):
+                draft_id = parsed.path.split("/api/doc-drafts/", 1)[-1]
+                if draft_id:
+                    try:
+                        write_json_response(self, collector.store.get_doc_draft(draft_id))
+                    except KeyError as exc:
+                        write_json_response(self, {"error": str(exc)}, HTTPStatus.NOT_FOUND)
+                    return
             if parsed.path == "/api/auth/me":
                 auth = self._require_user()
                 if auth is None:
@@ -257,6 +268,14 @@ def create_handler(
                     {"result": collector.store.send_webhook_notification("mobile", payload, webhook_url=endpoint)},
                 )
                 return
+            if self.path.startswith("/api/doc-drafts/") and self.path.endswith("/confirm"):
+                draft_id = self.path.split("/api/doc-drafts/")[1].replace("/confirm", "")
+                self._handle_doc_draft_confirm(draft_id, read_json_request(self))
+                return
+            if self.path.startswith("/api/doc-drafts/") and self.path.endswith("/reject"):
+                draft_id = self.path.split("/api/doc-drafts/")[1].replace("/reject", "")
+                self._handle_doc_draft_reject(draft_id)
+                return
             write_json_response(self, {"error": "not found"}, HTTPStatus.NOT_FOUND)
 
         def _handle_draft_action(self, payload: dict, action: str) -> None:
@@ -308,6 +327,24 @@ def create_handler(
                 write_json_response(self, {"error": str(exc)}, HTTPStatus.CONFLICT)
                 return
             write_json_response(self, {"draft": updated})
+
+        def _handle_doc_draft_confirm(self, draft_id: str, payload: dict) -> None:
+            try:
+                draft = collector.store.get_doc_draft(draft_id)
+            except KeyError as exc:
+                write_json_response(self, {"error": str(exc)}, HTTPStatus.NOT_FOUND)
+                return
+            drive_result = payload.get("drive_result", {})
+            confirmed = collector.store.confirm_doc_draft(draft_id, drive_result)
+            write_json_response(self, confirmed)
+
+        def _handle_doc_draft_reject(self, draft_id: str) -> None:
+            try:
+                collector.store.reject_doc_draft(draft_id)
+            except KeyError as exc:
+                write_json_response(self, {"error": str(exc)}, HTTPStatus.NOT_FOUND)
+                return
+            write_json_response(self, {"status": "rejected", "id": draft_id})
 
         def log_message(self, format, *args):
             return
@@ -413,6 +450,35 @@ def create_fastapi_app(
     def mail_replies():
         collector.refresh_for_request()
         return collector.store.get_mail_replies()
+
+    @app.get("/api/doc-drafts")
+    def doc_drafts():
+        collector.refresh_for_request()
+        return collector.store.get_doc_drafts()
+
+    @app.get("/api/doc-drafts/{draft_id}")
+    def doc_draft(draft_id: str):
+        collector.refresh_for_request()
+        try:
+            return collector.store.get_doc_draft(draft_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc))
+
+    @app.post("/api/doc-drafts/{draft_id}/confirm")
+    def confirm_doc_draft(draft_id: str, payload: dict):
+        collector.refresh_for_request()
+        try:
+            return collector.store.confirm_doc_draft(draft_id, payload.get("drive_result", {}))
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc))
+
+    @app.post("/api/doc-drafts/{draft_id}/reject")
+    def reject_doc_draft(draft_id: str):
+        collector.refresh_for_request()
+        try:
+            return collector.store.reject_doc_draft(draft_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc))
 
     @app.get("/api/notifications")
     def notifications(request: FastAPIRequest):
