@@ -72,6 +72,34 @@ export type MailReplyPayload = {
   drafts: MailReplyDraft[];
 };
 
+export type DocDraft = {
+  id: string;
+  email_ref: {
+    message_id: string;
+    sender: string;
+    subject: string;
+    timestamp: string;
+    thread_id?: string;
+  };
+  matched_docs: Array<{
+    file_id: string;
+    file_name: string;
+    web_view_link: string;
+    relevance_score: number;
+  }>;
+  generated_content: string;
+  created_at: string;
+  status: "pending" | "confirmed" | "rejected";
+  drive_result?: {
+    drive_file_id: string;
+    drive_file_link: string;
+  };
+};
+
+export type DocDraftPayload = {
+  drafts: DocDraft[];
+};
+
 export type NotificationPayload = {
   notifications: Array<Record<string, any>>;
 };
@@ -260,6 +288,23 @@ export function sendMailReply(draftId: string) {
   return requestJson<any>("/api/mail-replies/send", {
     method: "POST",
     body: JSON.stringify({ draft_id: draftId })
+  });
+}
+
+export function getDocDrafts() {
+  return requestJson<DocDraftPayload>("/api/doc-drafts");
+}
+
+export function confirmDocDraft(draftId: string, driveResult: { drive_file_id: string; drive_file_link: string }) {
+  return requestJson<DocDraft>(`/api/doc-drafts/${draftId}/confirm`, {
+    method: "POST",
+    body: JSON.stringify({ drive_result: driveResult }),
+  });
+}
+
+export function rejectDocDraft(draftId: string) {
+  return requestJson<{ status: string; id: string }>(`/api/doc-drafts/${draftId}/reject`, {
+    method: "POST",
   });
 }
 
