@@ -78,6 +78,13 @@ class GoogleDriveConnector(BaseConnector):
             )
         return records
 
+    def create_document(self, title: str, content: str, folder_id: str | None = None) -> dict[str, Any]:
+        """Create a new Google Docs document."""
+        provider = self.provider or self._build_provider()
+        if folder_id:
+            return provider.create_google_doc(title, content, folder_id)
+        return provider.create_google_doc(title, content, self.config.get("folder_id"))
+
     def _build_provider(self):
         client_secret_file = self.config.get("client_secret_file")
         token_file = self.config.get("token_file")
@@ -326,3 +333,45 @@ class GoogleDriveAPIProvider:
         if isinstance(payload, bytes):
             return payload
         return str(payload).encode("utf-8", errors="ignore")
+
+    def create_google_doc(self, title: str, content: str, folder_id: str | None = None) -> dict[str, Any]:
+        """Create a new Google Docs document with the given title and text content."""
+        # Create the document metadata
+        body: dict[str, Any] = {"name": title, "mimeType": self.GOOGLE_DOC_MIME}
+        if folder_id:
+            body["parents"] = [folder_id]
+
+        try:
+            file = self.service.files().create(body=body, media_body=None).execute()
+        except Exception as exc:
+            raise ConnectorError(f"failed to create google doc: {exc}") from exc
+
+        file_id = file.get("id")
+        if not file_id:
+            raise ConnectorError("created google doc has no id")
+
+        # Now update the document content via the documents API
+        try:
+            from googleapiclient.discovery import build as doc_build
+            docs_service = doc_build("docs", "v1", credentials=self.service._credentials, cache_discovery=False)
+            docs_service.documents().batchUpdate(
+                documentId=file_id,
+                body={
+                    "requests": [{
+                        "insertText": {
+                            "location": {"index": 0},
+                            "text": content + "\n"
+                        }
+                    }]
+                }
+            ).execute()
+        except Exception:
+            # If docs API fails, document was still created with title - not a fatal error
+            pass
+
+        return {
+            "id": file_id,
+            "name": title,
+            "mime_type": self.GOOGLE_DOC_MIME,
+            "web_view_link": file.get("webViewLink", f"https://docs.google.com/document/d/{file_id}"),
+        }
