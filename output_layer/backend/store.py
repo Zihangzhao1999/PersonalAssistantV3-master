@@ -54,6 +54,8 @@ class OutputStore:
             "drafts": self.base_dir / "drafts.json",
             "mail_replies": self.base_dir / "mail_replies.json",
         }
+        # In-memory doc drafts store (not persisted)
+        self._doc_drafts_store: dict[str, dict] = {}
         self._ensure_default_delivery_profile()
 
     def _load(self, key: str, default):
@@ -499,3 +501,56 @@ class OutputStore:
             normalized["channels"].insert(0, "web")
         preference = self.persistence.update_user_preference(user_id, normalized)
         return preference.to_dict()
+
+    def get_doc_drafts(self) -> dict:
+        """Return all pending document drafts for the UI."""
+        with self._io_lock:
+            drafts = [
+                {
+                    "id": draft_id,
+                    "email_ref": draft.get("email_ref", {}),
+                    "matched_docs": draft.get("matched_docs", []),
+                    "generated_content": draft.get("generated_content", ""),
+                    "created_at": draft.get("created_at", ""),
+                    "status": draft.get("status", "pending"),
+                }
+                for draft_id, draft in self._doc_drafts_store.items()
+                if draft.get("status") == "pending"
+            ]
+            drafts.sort(key=lambda d: d.get("created_at", ""), reverse=True)
+            return {"drafts": drafts}
+
+    def get_doc_draft(self, draft_id: str) -> dict:
+        """Return a single draft by ID."""
+        with self._io_lock:
+            draft = self._doc_drafts_store.get(draft_id)
+            if not draft:
+                raise KeyError(f"Document draft not found: {draft_id}")
+            return draft
+
+    def add_doc_draft(self, draft: dict) -> dict:
+        """Add a new document draft to the in-memory store."""
+        with self._io_lock:
+            draft_id = draft.get("id")
+            if draft_id:
+                self._doc_drafts_store[draft_id] = draft
+            return draft
+
+    def confirm_doc_draft(self, draft_id: str, drive_result: dict) -> dict:
+        """Mark a draft as confirmed and store the Drive result."""
+        with self._io_lock:
+            draft = self._doc_drafts_store.get(draft_id)
+            if not draft:
+                raise KeyError(f"Document draft not found: {draft_id}")
+            draft["status"] = "confirmed"
+            draft["drive_result"] = drive_result
+            return draft
+
+    def reject_doc_draft(self, draft_id: str) -> dict:
+        """Mark a draft as rejected."""
+        with self._io_lock:
+            draft = self._doc_drafts_store.get(draft_id)
+            if not draft:
+                raise KeyError(f"Document draft not found: {draft_id}")
+            draft["status"] = "rejected"
+            return draft
