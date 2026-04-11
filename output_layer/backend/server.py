@@ -121,6 +121,9 @@ def create_handler(
             if parsed.path == "/api/doc-drafts":
                 write_json_response(self, collector.store.get_doc_drafts())
                 return
+            if parsed.path == "/api/doc-drafts/submit" and self.command == "POST":
+                self._handle_doc_draft_submit(read_json_request(self))
+                return
             if parsed.path.startswith("/api/doc-drafts/"):
                 draft_id = parsed.path.split("/api/doc-drafts/", 1)[-1]
                 if draft_id:
@@ -364,6 +367,14 @@ def create_handler(
             })
             write_json_response(self, confirmed)
 
+        def _handle_doc_draft_submit(self, payload: dict) -> None:
+            try:
+                collector.store.add_doc_draft(payload)
+            except Exception as exc:
+                write_json_response(self, {"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                return
+            write_json_response(self, {"status": "submitted", "id": payload.get("id")})
+
         def _handle_doc_draft_reject(self, draft_id: str) -> None:
             try:
                 collector.store.reject_doc_draft(draft_id)
@@ -481,6 +492,12 @@ def create_fastapi_app(
     def doc_drafts():
         collector.refresh_for_request()
         return collector.store.get_doc_drafts()
+
+    @app.post("/api/doc-drafts/submit")
+    def submit_doc_draft(payload: dict):
+        collector.refresh_for_request()
+        collector.store.add_doc_draft(payload)
+        return {"status": "submitted", "id": payload.get("id")}
 
     @app.get("/api/doc-drafts/{draft_id}")
     def doc_draft(draft_id: str):

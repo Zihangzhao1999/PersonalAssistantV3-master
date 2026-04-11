@@ -369,8 +369,9 @@ class GoogleDriveAPIProvider:
 
     def create_google_doc(self, title: str, content: str, folder_id: str | None = None) -> dict[str, Any]:
         """Create a new Google Docs document with the given title and text content."""
+        google_doc_mime = "application/vnd.google-apps.document"
         # Create the document metadata
-        body: dict[str, Any] = {"name": title, "mimeType": self.GOOGLE_DOC_MIME}
+        body: dict[str, Any] = {"name": title, "mimeType": google_doc_mime}
         if folder_id:
             body["parents"] = [folder_id]
 
@@ -405,6 +406,6 @@ class GoogleDriveAPIProvider:
         return {
             "id": file_id,
             "name": title,
-            "mime_type": self.GOOGLE_DOC_MIME,
+            "mime_type": google_doc_mime,
             "web_view_link": file.get("webViewLink", f"https://docs.google.com/document/d/{file_id}"),
         }

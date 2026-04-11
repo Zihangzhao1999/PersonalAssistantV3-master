@@ -32,7 +32,7 @@ if __package__ in {None, ""}:
     bootstrap_spec.loader.exec_module(bootstrap_module)
     bootstrap_module.bootstrap_repo_imports(__file__, __package__)
 
-from common.config import load_gmail_auto_reply_settings, load_gmail_auto_todo_settings, load_memory_layer_settings
+from common.config import load_gmail_auto_doc_settings, load_gmail_auto_reply_settings, load_gmail_auto_todo_settings, load_memory_layer_settings
 from common.constants import DATA_DIR
 from common.runtime_env import load_standard_env_defaults, repository_root
 
@@ -518,6 +518,18 @@ def worker_processes(python: str) -> list[ManagedProcess]:
                 out_log=LOG_DIR / "gmail-auto-reply.out.log",
                 err_log=LOG_DIR / "gmail-auto-reply.err.log",
                 command_patterns=("reasoning_layer.main_gmail_reply",),
+            )
+        )
+    if load_gmail_auto_doc_settings().enabled:
+        processes.append(
+            ManagedProcess(
+                key="gmail-auto-doc",
+                display_name="Gmail Auto Doc",
+                argv=[python, "-m", "reasoning_layer.main_gmail_auto_doc"],
+                cwd=REPO_ROOT,
+                out_log=LOG_DIR / "gmail-auto-doc.out.log",
+                err_log=LOG_DIR / "gmail-auto-doc.err.log",
+                command_patterns=("reasoning_layer.main_gmail_auto_doc",),
             )
         )
     return processes

@@ -23,5 +23,6 @@ fi
 
 export PYTHONIOENCODING="utf-8"
 export PYTHONUTF8="1"
+export PYTHON_BIN="${PYTHON}"
 
 exec "${PYTHON}" "${SCRIPT_DIR}/formal_stack.py" stop

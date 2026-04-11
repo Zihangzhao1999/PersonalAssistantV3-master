@@ -17,7 +17,7 @@ from common.config import (
 )
 from input_layer.connectors.gmail import GmailConnector
 from input_layer.connectors.google_drive import GoogleDriveConnector
-from reasoning_layer.automation.gmail_auto_doc_store import GmailAutoDocStore
+from reasoning_layer.automation.gmail_auto_doc_store import DocDraft, GmailAutoDocStore
 from reasoning_layer.llm.adapter import LLMAdapter
 
 
@@ -93,8 +93,11 @@ class GmailAutoDocWorker:
                 summary["skipped"] += 1
                 continue
 
-            self.store.add(record, matched_docs, content)
+            draft = self.store.add(record, matched_docs, content)
             summary["generated"] += 1
+
+            # Submit draft to Output API so it appears in UI
+            self._submit_draft_to_api(draft)
 
         return summary
 
@@ -186,3 +189,39 @@ class GmailAutoDocWorker:
             if max_iterations is not None and iterations >= max_iterations:
                 return
             self.sleep_fn(max(1, int(self.settings.interval_minutes)) * 60)
+
+    def _submit_draft_to_api(self, draft: DocDraft) -> None:
+        """Submit a generated draft to the Output API for UI display."""
+        import json
+        try:
+            import urllib.request
+        except ImportError:
+            return
+
+        payload = {
+            "id": draft.id,
+            "email_ref": draft.email_ref,
+            "matched_docs": [
+                {
+                    "file_id": doc.get("file_id", ""),
+                    "file_name": doc.get("file_name", ""),
+                    "web_view_link": doc.get("web_view_link", ""),
+                }
+                for doc in draft.matched_docs
+            ],
+            "generated_content": draft.generated_content,
+            "status": draft.status,
+            "created_at": draft.created_at,
+        }
+
+        try:
+            req = urllib.request.Request(
+                "http://127.0.0.1:8002/api/doc-drafts/submit",
+                data=json.dumps(payload).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=10) as response:
+                response.read()
+        except Exception as exc:
+            print(f"GmailAutoDocWorker: failed to submit draft to API: {exc}")

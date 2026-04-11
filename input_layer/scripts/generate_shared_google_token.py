@@ -25,15 +25,17 @@ from common.local_runtime import configure_utf8_io, local_gmail_secret_root
 
 
 SCOPES = [
+    "https://www.googleapis.com/auth/gmail.readonly",
     "https://www.googleapis.com/auth/gmail.modify",
     "https://www.googleapis.com/auth/gmail.send",
     "https://www.googleapis.com/auth/drive.readonly",
+    "https://www.googleapis.com/auth/drive.file",
 ]
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Generate a shared Google OAuth token.json with Gmail read/send/modify and Google Drive readonly scopes."
+        description="Generate a shared Google OAuth token.json with Gmail read/send/modify and Google Drive readonly/file scopes."
     )
     default_root = local_gmail_secret_root()
     default_credentials = default_root / "credentials.json" if default_root else None

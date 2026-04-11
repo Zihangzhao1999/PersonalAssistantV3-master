@@ -21,7 +21,15 @@ else
   exit 1
 fi
 
+# Verify this Python has uvicorn installed; if not, try to fail fast
+if ! "${PYTHON}" -c "import uvicorn" 2>/dev/null; then
+  echo "Error: Python at '${PYTHON}' cannot import uvicorn." >&2
+  echo "Please run: source .venv/bin/activate && pip install -r requirements.txt" >&2
+  exit 1
+fi
+
 export PYTHONIOENCODING="utf-8"
 export PYTHONUTF8="1"
+export PYTHON_BIN="${PYTHON}"   # ensure formal_stack.py uses the same Python
 
 exec "${PYTHON}" "${SCRIPT_DIR}/formal_stack.py" start
