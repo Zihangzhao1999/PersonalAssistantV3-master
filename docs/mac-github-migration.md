@@ -128,7 +128,7 @@ minimum, confirm these are present before starting on the Mac:
 - `GMAIL_QUERY`
 - `GOOGLE_DRIVE_CLIENT_SECRET_FILE`
 - `GOOGLE_DRIVE_TOKEN_FILE`
-- `GOOGLE_DRIVE_FOLDER_ID`
+- `GOOGLE_DRIVE_FOLDER_NAME`
 - `ASANA_ACCESS_TOKEN`
 - `ASANA_PROJECT_GID` for the normal Asana input connector
 - `GMAIL_AUTO_TODO_ENABLED`

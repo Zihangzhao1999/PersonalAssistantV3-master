@@ -42,7 +42,7 @@ def _env_list(name: str) -> list[str]:
 class GoogleDriveSettings:
     client_secret_file: str | None
     token_file: str | None
-    folder_id: str | None
+    folder_name: str | None
     shared_drive_id: str | None
     page_size: int
     max_content_chars: int
@@ -242,7 +242,7 @@ def load_google_drive_settings() -> GoogleDriveSettings:
     return GoogleDriveSettings(
         client_secret_file=os.getenv("GOOGLE_DRIVE_CLIENT_SECRET_FILE", os.getenv("GMAIL_CLIENT_SECRET_FILE")),
         token_file=os.getenv("GOOGLE_DRIVE_TOKEN_FILE", os.getenv("GMAIL_TOKEN_FILE")),
-        folder_id=os.getenv("GOOGLE_DRIVE_FOLDER_ID"),
+        folder_name=os.getenv("GOOGLE_DRIVE_FOLDER_NAME"),
         shared_drive_id=os.getenv("GOOGLE_DRIVE_SHARED_DRIVE_ID"),
         page_size=_env_int("GOOGLE_DRIVE_PAGE_SIZE", 100),
         max_content_chars=_env_int("GOOGLE_DRIVE_MAX_CONTENT_CHARS", 12000),

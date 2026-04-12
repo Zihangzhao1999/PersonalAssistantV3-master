@@ -397,7 +397,7 @@ class GmailAutoDocWorker:
             self.drive_connector = GoogleDriveConnector(
                 client_secret_file=self.drive_settings.client_secret_file,
                 token_file=self.drive_settings.token_file,
-                folder_id=self.drive_settings.folder_id,
+                folder_name=self.drive_settings.folder_name,
             )
         if self.store is None:
             self.store = GmailAutoDocStore()

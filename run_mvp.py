@@ -74,7 +74,7 @@ def build_demo_input_service() -> InputLayerService:
             GoogleDriveConnector(
                 client_secret_file=drive_settings.client_secret_file,
                 token_file=drive_settings.token_file,
-                folder_id=drive_settings.folder_id,
+                folder_name=drive_settings.folder_name,
                 shared_drive_id=drive_settings.shared_drive_id,
                 page_size=drive_settings.page_size,
                 max_content_chars=drive_settings.max_content_chars,

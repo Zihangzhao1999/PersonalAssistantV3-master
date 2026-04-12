@@ -60,7 +60,7 @@ Important environment values in `secrets/agent-analysis.env`:
 - `GMAIL_QUERY=in:inbox category:primary`
 - `GOOGLE_DRIVE_CLIENT_SECRET_FILE=gmail/credentials.json`
 - `GOOGLE_DRIVE_TOKEN_FILE=gmail/token.json`
-- `GOOGLE_DRIVE_FOLDER_ID=...`
+- `GOOGLE_DRIVE_FOLDER_NAME=...`
 - `ASANA_ACCESS_TOKEN=...`
 - `ASANA_PROJECT_GID=...`
 - `GMAIL_AUTO_TODO_ASANA_PROJECT_NAME=...`

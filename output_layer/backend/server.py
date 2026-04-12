@@ -353,7 +353,7 @@ def create_handler(
                 drive_connector = GoogleDriveConnector(
                     client_secret_file=drive_settings.client_secret_file,
                     token_file=drive_settings.token_file,
-                    folder_id=drive_settings.folder_id,
+                    folder_name=drive_settings.folder_name,
                 )
                 drive_result = drive_connector.create_document(title, content, folder_id)
             except Exception as exc:
@@ -528,7 +528,7 @@ def create_fastapi_app(
             drive_connector = GoogleDriveConnector(
                 client_secret_file=drive_settings.client_secret_file,
                 token_file=drive_settings.token_file,
-                folder_id=drive_settings.folder_id,
+                folder_name=drive_settings.folder_name,
             )
             drive_result = drive_connector.create_document(title, content, doc_settings.draft_folder_id)
         except Exception as exc:

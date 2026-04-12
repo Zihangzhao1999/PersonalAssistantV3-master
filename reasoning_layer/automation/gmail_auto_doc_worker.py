@@ -44,7 +44,7 @@ class GmailAutoDocWorker:
             self.drive_connector = GoogleDriveConnector(
                 client_secret_file=self.drive_settings.client_secret_file,
                 token_file=self.drive_settings.token_file,
-                folder_id=self.drive_settings.folder_id,
+                folder_name=self.drive_settings.folder_name,
             )
         if self.store is None:
             self.store = GmailAutoDocStore()
@@ -78,6 +78,7 @@ class GmailAutoDocWorker:
 
             # Only process customer requirement emails
             if not self._is_customer_requirement(record):
+                print(f"[DEBUG] Skipped: {record.get('subject')} | sender={record.get('sender')} receiver={record.get('receiver')}")
                 summary["skipped"] += 1
                 continue
 
@@ -108,12 +109,12 @@ class GmailAutoDocWorker:
         subject = str(record.get("subject", "")).lower()
         combined = f"{subject} {body}"
 
-        # Check for external sender (not same domain as receiver)
+        # Check for external sender (not same email as receiver)
         receiver = str(record.get("receiver", ""))
-        sender_domain = self._extract_domain(sender)
-        receiver_domains = {self._extract_domain(e) for e in self._extract_emails(receiver)}
-        if sender_domain and receiver_domains and sender_domain in receiver_domains:
-            return False  # Internal email
+        sender_emails = set(self._extract_emails(sender))
+        receiver_emails = set(self._extract_emails(receiver))
+        if sender_emails & receiver_emails:
+            return False  # Internal email (same sender and receiver)
 
         # Customer requirement keywords
         customer_keywords = (

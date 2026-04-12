@@ -33,10 +33,11 @@ class GoogleDriveConnector(BaseConnector):
         provider = self.provider or self._build_provider()
         page_size = int(self.config.get("page_size", 100))
         max_chars = int(self.config.get("max_content_chars", 12000))
-        folder_id = self.config.get("folder_id")
+        folder_name = self.config.get("folder_name")
         shared_drive_id = self.config.get("shared_drive_id")
         include_shared_drives = bool(self.config.get("include_shared_drives", True))
 
+        folder_id = self._resolve_folder_id(folder_name)
         if folder_id:
             files = self._walk_folder_tree(
                 provider=provider,
@@ -87,9 +88,11 @@ class GoogleDriveConnector(BaseConnector):
     def _resolve_folder_id(self, folder_name_or_id: str | None) -> str | None:
         """Resolve a folder name to ID. If already an ID, return as-is."""
         if not folder_name_or_id:
-            return self.config.get("folder_id")
+            folder_name_or_id = self.config.get("folder_name")
+        if not folder_name_or_id:
+            return None
         if not folder_name_or_id.strip():
-            return self.config.get("folder_id")
+            return None
         # Check if it looks like a Drive folder ID (33-char alphanumeric)
         if len(folder_name_or_id) > 20 and "/" not in folder_name_or_id:
             return folder_name_or_id  # Assume it's an ID
@@ -98,8 +101,7 @@ class GoogleDriveConnector(BaseConnector):
         folder_id = provider.find_folder_by_name(folder_name_or_id)
         if folder_id:
             return folder_id
-        # Fall back to configured folder_id
-        return self.config.get("folder_id")
+        return None  # Don't return folder name - only IDs are valid
 
     def _build_provider(self):
         client_secret_file = self.config.get("client_secret_file")
@@ -239,6 +241,7 @@ class GoogleDriveConnector(BaseConnector):
 
 class GoogleDriveAPIProvider:
     SCOPES = ["https://www.googleapis.com/auth/drive.readonly"]
+    FOLDER_MIME = "application/vnd.google-apps.folder"
 
     def __init__(self, service):
         self.service = service
