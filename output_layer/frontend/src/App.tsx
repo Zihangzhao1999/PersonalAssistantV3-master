@@ -6,6 +6,7 @@ import Risks from "./pages/Risks";
 import Tasks from "./pages/Tasks";
 import MailReply from "./pages/MailReply";
 import DocDrafts from "./pages/DocDrafts";
+import ExecutiveMemory from "./pages/ExecutiveMemory";
 import Briefings from "./pages/Briefings";
 import Search from "./pages/Search";
 import Settings from "./pages/Settings";
@@ -22,6 +23,7 @@ const PAGE_TITLES: Record<string, string> = {
   tasks: "Task Operations",
   "mail-reply": "Mail Reply",
   "doc-drafts": "Document Drafts",
+  "executive-memory": "Executive Memory",
   briefings: "Executive Briefings",
   search: "Knowledge Q&A",
   settings: "Workspace Settings",
@@ -71,6 +73,8 @@ export default function App() {
     content = <MailReply refreshToken={refreshToken} />;
   } else if (page === "doc-drafts") {
     content = <DocDrafts refreshToken={refreshToken} />;
+  } else if (page === "executive-memory") {
+    content = <ExecutiveMemory refreshToken={refreshToken} />;
   } else if (page === "briefings") {
     content = <Briefings refreshToken={refreshToken} />;
   } else if (page === "search") {

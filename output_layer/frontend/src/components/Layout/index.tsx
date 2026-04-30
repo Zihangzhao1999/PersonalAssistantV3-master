@@ -17,6 +17,7 @@ const ITEMS = [
   { key: "tasks", label: "Tasks" },
   { key: "mail-reply", label: "Mail Reply" },
   { key: "doc-drafts", label: "Doc Drafts" },
+  { key: "executive-memory", label: "Executive Memory" },
   { key: "briefings", label: "Briefings" },
   { key: "search", label: "Knowledge Q&A" },
   { key: "settings", label: "Settings" }
@@ -47,6 +48,11 @@ const PAGE_META: Record<string, { eyebrow: string; title: string; description: s
     eyebrow: "Document generation",
     title: "Document Drafts",
     description: "Review AI-generated solution documents matched from your Gmail and Drive.",
+  },
+  "executive-memory": {
+    eyebrow: "Relationship intelligence",
+    title: "Gmail contacts memory",
+    description: "Extract replyable Gmail contacts, enrich executive context when detected, and preserve manual relationship decisions.",
   },
   briefings: {
     eyebrow: "Leadership briefings",

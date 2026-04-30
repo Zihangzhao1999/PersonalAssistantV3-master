@@ -49,6 +49,11 @@ def _query_flag(parsed_query: str, key: str) -> bool:
     return value.strip().lower() in {"1", "true", "yes", "on"}
 
 
+def _user_id_from_auth(auth: dict | None) -> str:
+    """Use the authenticated user when present, with a local dev fallback."""
+    return str((auth or {}).get("user_id") or "local")
+
+
 def create_handler(
     collector: OutputCollectorService,
     search_backend: object | None = None,
@@ -120,6 +125,36 @@ def create_handler(
                 return
             if parsed.path == "/api/doc-drafts":
                 write_json_response(self, collector.store.get_doc_drafts())
+                return
+            if parsed.path == "/api/executives":
+                auth = self._auth(required=True)
+                if auth is None:
+                    return
+                query = parse_qs(parsed.query)
+                write_json_response(
+                    self,
+                    collector.store.list_executives(
+                        _user_id_from_auth(auth),
+                        search=query.get("search", [""])[0],
+                        group_id=query.get("group_id", [None])[0],
+                    ),
+                )
+                return
+            if parsed.path.startswith("/api/executives/"):
+                auth = self._auth(required=True)
+                if auth is None:
+                    return
+                executive_id = parsed.path.split("/api/executives/", 1)[-1]
+                try:
+                    write_json_response(self, collector.store.get_executive(_user_id_from_auth(auth), executive_id))
+                except KeyError as exc:
+                    write_json_response(self, {"error": str(exc)}, HTTPStatus.NOT_FOUND)
+                return
+            if parsed.path == "/api/executive-groups":
+                auth = self._auth(required=True)
+                if auth is None:
+                    return
+                write_json_response(self, collector.store.list_executive_groups(_user_id_from_auth(auth)))
                 return
             if parsed.path == "/api/doc-drafts/submit" and self.command == "POST":
                 self._handle_doc_draft_submit(read_json_request(self))
@@ -202,7 +237,7 @@ def create_handler(
                 write_json_response(self, answer)
                 return
 
-            if self.path in {
+            if self.path.startswith("/api/executives") or self.path.startswith("/api/executive-groups") or self.path in {
                 "/api/email-drafts/approve",
                 "/api/email-drafts/send",
                 "/api/email-drafts/retry",
@@ -221,6 +256,32 @@ def create_handler(
                     return
                 updated = collector.store.update_user_preference(auth["user_id"], payload)
                 write_json_response(self, {"preference": updated})
+                return
+            if self.path == "/api/executives/sync-gmail":
+                try:
+                    write_json_response(self, collector.store.sync_executives_from_gmail(_user_id_from_auth(auth), payload))
+                except RuntimeError as exc:
+                    write_json_response(self, {"error": str(exc)}, HTTPStatus.SERVICE_UNAVAILABLE)
+                return
+            if self.path == "/api/executive-groups":
+                try:
+                    write_json_response(self, {"group": collector.store.create_executive_group(_user_id_from_auth(auth), payload)})
+                except ValueError as exc:
+                    write_json_response(self, {"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                return
+            if self.path.startswith("/api/executive-groups/") and self.path.endswith("/members"):
+                group_id = self.path.split("/api/executive-groups/", 1)[-1].replace("/members", "")
+                executive_id = str(payload.get("executive_id", "")).strip()
+                if not executive_id:
+                    write_json_response(self, {"error": "executive_id is required"}, HTTPStatus.BAD_REQUEST)
+                    return
+                try:
+                    write_json_response(
+                        self,
+                        collector.store.add_executive_group_member(_user_id_from_auth(auth), group_id, executive_id),
+                    )
+                except KeyError as exc:
+                    write_json_response(self, {"error": str(exc)}, HTTPStatus.NOT_FOUND)
                 return
             if self.path == "/api/email-drafts/approve":
                 self._handle_draft_action(payload, "approve")
@@ -278,6 +339,75 @@ def create_handler(
             if self.path.startswith("/api/doc-drafts/") and self.path.endswith("/reject"):
                 draft_id = self.path.split("/api/doc-drafts/")[1].replace("/reject", "")
                 self._handle_doc_draft_reject(draft_id)
+                return
+            write_json_response(self, {"error": "not found"}, HTTPStatus.NOT_FOUND)
+
+        def do_PATCH(self):
+            """Handle partial updates for user-managed executive memory resources."""
+            self._refresh()
+            auth = self._auth(required=True)
+            if auth is None:
+                return
+            parsed = urlparse(self.path)
+            payload = read_json_request(self)
+            if parsed.path.startswith("/api/executives/"):
+                executive_id = parsed.path.split("/api/executives/", 1)[-1]
+                try:
+                    write_json_response(
+                        self,
+                        {"executive": collector.store.update_executive(_user_id_from_auth(auth), executive_id, payload)},
+                    )
+                except KeyError as exc:
+                    write_json_response(self, {"error": str(exc)}, HTTPStatus.NOT_FOUND)
+                return
+            if parsed.path.startswith("/api/executive-groups/"):
+                group_id = parsed.path.split("/api/executive-groups/", 1)[-1]
+                try:
+                    write_json_response(
+                        self,
+                        {"group": collector.store.update_executive_group(_user_id_from_auth(auth), group_id, payload)},
+                    )
+                except KeyError as exc:
+                    write_json_response(self, {"error": str(exc)}, HTTPStatus.NOT_FOUND)
+                except ValueError as exc:
+                    write_json_response(self, {"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                return
+            write_json_response(self, {"error": "not found"}, HTTPStatus.NOT_FOUND)
+
+        def do_DELETE(self):
+            """Handle deletes for executive memory resources without deleting Gmail data."""
+            self._refresh()
+            auth = self._auth(required=True)
+            if auth is None:
+                return
+            parsed = urlparse(self.path)
+            if parsed.path.startswith("/api/executive-groups/") and "/members/" in parsed.path:
+                rest = parsed.path.split("/api/executive-groups/", 1)[-1]
+                group_id, _, executive_id = rest.partition("/members/")
+                try:
+                    collector.store.remove_executive_group_member(_user_id_from_auth(auth), group_id, executive_id)
+                except KeyError as exc:
+                    write_json_response(self, {"error": str(exc)}, HTTPStatus.NOT_FOUND)
+                    return
+                write_json_response(self, {"status": "removed"})
+                return
+            if parsed.path.startswith("/api/executive-groups/"):
+                group_id = parsed.path.split("/api/executive-groups/", 1)[-1]
+                try:
+                    collector.store.delete_executive_group(_user_id_from_auth(auth), group_id)
+                except KeyError as exc:
+                    write_json_response(self, {"error": str(exc)}, HTTPStatus.NOT_FOUND)
+                    return
+                write_json_response(self, {"status": "deleted"})
+                return
+            if parsed.path.startswith("/api/executives/"):
+                executive_id = parsed.path.split("/api/executives/", 1)[-1]
+                try:
+                    collector.store.hide_executive(_user_id_from_auth(auth), executive_id)
+                except KeyError as exc:
+                    write_json_response(self, {"error": str(exc)}, HTTPStatus.NOT_FOUND)
+                    return
+                write_json_response(self, {"status": "hidden"})
                 return
             write_json_response(self, {"error": "not found"}, HTTPStatus.NOT_FOUND)
 
@@ -492,6 +622,96 @@ def create_fastapi_app(
     def doc_drafts():
         collector.refresh_for_request()
         return collector.store.get_doc_drafts()
+
+    @app.post("/api/executives/sync-gmail")
+    def sync_executives_from_gmail(payload: dict, request: FastAPIRequest):
+        auth = require_auth(request)
+        try:
+            return collector.store.sync_executives_from_gmail(_user_id_from_auth(auth), payload)
+        except RuntimeError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    @app.get("/api/executives")
+    def list_executives(request: FastAPIRequest, search: str = "", group_id: str | None = None):
+        auth = require_auth(request)
+        return collector.store.list_executives(_user_id_from_auth(auth), search=search, group_id=group_id)
+
+    @app.get("/api/executives/{executive_id}")
+    def get_executive(executive_id: str, request: FastAPIRequest):
+        auth = require_auth(request)
+        try:
+            return collector.store.get_executive(_user_id_from_auth(auth), executive_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.patch("/api/executives/{executive_id}")
+    def update_executive(executive_id: str, payload: dict, request: FastAPIRequest):
+        auth = require_auth(request)
+        try:
+            return {"executive": collector.store.update_executive(_user_id_from_auth(auth), executive_id, payload)}
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.delete("/api/executives/{executive_id}")
+    def delete_executive(executive_id: str, request: FastAPIRequest):
+        auth = require_auth(request)
+        try:
+            collector.store.hide_executive(_user_id_from_auth(auth), executive_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return {"status": "hidden"}
+
+    @app.get("/api/executive-groups")
+    def list_executive_groups(request: FastAPIRequest):
+        auth = require_auth(request)
+        return collector.store.list_executive_groups(_user_id_from_auth(auth))
+
+    @app.post("/api/executive-groups")
+    def create_executive_group(payload: dict, request: FastAPIRequest):
+        auth = require_auth(request)
+        try:
+            return {"group": collector.store.create_executive_group(_user_id_from_auth(auth), payload)}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.patch("/api/executive-groups/{group_id}")
+    def update_executive_group(group_id: str, payload: dict, request: FastAPIRequest):
+        auth = require_auth(request)
+        try:
+            return {"group": collector.store.update_executive_group(_user_id_from_auth(auth), group_id, payload)}
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.delete("/api/executive-groups/{group_id}")
+    def delete_executive_group(group_id: str, request: FastAPIRequest):
+        auth = require_auth(request)
+        try:
+            collector.store.delete_executive_group(_user_id_from_auth(auth), group_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return {"status": "deleted"}
+
+    @app.post("/api/executive-groups/{group_id}/members")
+    def add_executive_group_member(group_id: str, payload: dict, request: FastAPIRequest):
+        auth = require_auth(request)
+        executive_id = str(payload.get("executive_id", "")).strip()
+        if not executive_id:
+            raise HTTPException(status_code=400, detail="executive_id is required")
+        try:
+            return collector.store.add_executive_group_member(_user_id_from_auth(auth), group_id, executive_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.delete("/api/executive-groups/{group_id}/members/{executive_id}")
+    def remove_executive_group_member(group_id: str, executive_id: str, request: FastAPIRequest):
+        auth = require_auth(request)
+        try:
+            collector.store.remove_executive_group_member(_user_id_from_auth(auth), group_id, executive_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return {"status": "removed"}
 
     @app.post("/api/doc-drafts/submit")
     def submit_doc_draft(payload: dict):

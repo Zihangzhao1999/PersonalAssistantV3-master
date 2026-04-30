@@ -284,7 +284,9 @@ class FormalStackTests(unittest.TestCase):
             self.assertEqual(formal_stack.discover_python(), str(repo_venv_python))
 
     def test_worker_processes_include_gmail_auto_todo_when_enabled(self):
-        with patch.object(formal_stack, "load_gmail_auto_todo_settings", return_value=SimpleNamespace(enabled=True)), patch.object(
+        with patch.object(
+            formal_stack, "load_gmail_auto_todo_settings", return_value=SimpleNamespace(enabled=True)
+        ), patch.object(
             formal_stack, "load_gmail_auto_reply_settings", return_value=SimpleNamespace(enabled=False)
         ):
             workers = formal_stack.worker_processes("python")
@@ -292,7 +294,9 @@ class FormalStackTests(unittest.TestCase):
         self.assertTrue(any(worker.key == "gmail-auto-todo" for worker in workers))
 
     def test_worker_processes_include_gmail_auto_reply_when_enabled(self):
-        with patch.object(formal_stack, "load_gmail_auto_todo_settings", return_value=SimpleNamespace(enabled=False)), patch.object(
+        with patch.object(
+            formal_stack, "load_gmail_auto_todo_settings", return_value=SimpleNamespace(enabled=False)
+        ), patch.object(
             formal_stack, "load_gmail_auto_reply_settings", return_value=SimpleNamespace(enabled=True)
         ):
             workers = formal_stack.worker_processes("python")

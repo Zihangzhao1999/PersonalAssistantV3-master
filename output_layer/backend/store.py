@@ -15,6 +15,7 @@ from output_layer.backend.distributors.gmail_reply_sender import GmailReplySende
 from output_layer.backend.distributors.mobile_sender import MobileSender
 from output_layer.backend.distributors.slack_sender import SlackSender
 from output_layer.backend.distributors.teams_sender import TeamsSender
+from output_layer.backend.executive_memory import ExecutiveMemoryStore
 from output_layer.backend.feedback.storage import FeedbackStorage
 from output_layer.backend.formatters.email_formatter import EmailFormatter
 from output_layer.backend.formatters.mobile_formatter import MobileFormatter
@@ -34,6 +35,7 @@ class OutputStore:
         self.base_dir.mkdir(parents=True, exist_ok=True)
         database_path = self.base_dir.parent / "output_layer.db" if base_dir is not None else Path(settings.database_path)
         self.persistence = OutputPersistence(database_path)
+        self.executive_memory = ExecutiveMemoryStore(database_path)
         self.email_sender = EmailSender()
         self.gmail_reply_sender = GmailReplySender()
         self.mobile_sender = MobileSender()
@@ -501,6 +503,47 @@ class OutputStore:
             normalized["channels"].insert(0, "web")
         preference = self.persistence.update_user_preference(user_id, normalized)
         return preference.to_dict()
+
+    def sync_executives_from_gmail(self, user_id: str, payload: dict | None = None) -> dict:
+        """Fetch recent Gmail records and merge executive candidates into memory."""
+        payload = payload or {}
+        max_results = payload.get("max_results")
+        query = payload.get("query")
+        return self.executive_memory.sync_from_gmail(
+            user_id,
+            max_results=int(max_results) if max_results else None,
+            query=str(query).strip() if query else None,
+        )
+
+    def list_executives(self, user_id: str, *, search: str = "", group_id: str | None = None) -> dict:
+        return self.executive_memory.list_executives(user_id, search=search, group_id=group_id)
+
+    def get_executive(self, user_id: str, executive_id: str) -> dict:
+        return self.executive_memory.get_executive(user_id, executive_id)
+
+    def update_executive(self, user_id: str, executive_id: str, payload: dict) -> dict:
+        return self.executive_memory.update_executive(user_id, executive_id, payload)
+
+    def hide_executive(self, user_id: str, executive_id: str) -> None:
+        self.executive_memory.hide_executive(user_id, executive_id)
+
+    def list_executive_groups(self, user_id: str) -> dict:
+        return self.executive_memory.list_groups(user_id)
+
+    def create_executive_group(self, user_id: str, payload: dict) -> dict:
+        return self.executive_memory.create_group(user_id, payload)
+
+    def update_executive_group(self, user_id: str, group_id: str, payload: dict) -> dict:
+        return self.executive_memory.update_group(user_id, group_id, payload)
+
+    def delete_executive_group(self, user_id: str, group_id: str) -> None:
+        self.executive_memory.delete_group(user_id, group_id)
+
+    def add_executive_group_member(self, user_id: str, group_id: str, executive_id: str) -> dict:
+        return self.executive_memory.add_member(user_id, group_id, executive_id, added_by="manual")
+
+    def remove_executive_group_member(self, user_id: str, group_id: str, executive_id: str) -> None:
+        self.executive_memory.remove_member(user_id, group_id, executive_id, removed_by="manual")
 
     def get_doc_drafts(self) -> dict:
         """Return all pending document drafts for the UI."""

@@ -105,6 +105,12 @@ class GmailAutoReplySettings:
 
 
 @dataclass(frozen=True)
+class ExecutiveMemorySettings:
+    query: str
+    max_results: int
+
+
+@dataclass(frozen=True)
 class RSSSettings:
     feed_urls: list[str]
     request_timeout_seconds: int
@@ -304,6 +310,14 @@ def load_gmail_auto_reply_settings() -> GmailAutoReplySettings:
         interval_minutes=max(1, _env_int("GMAIL_AUTO_REPLY_INTERVAL_MINUTES", 30)),
         query=os.getenv("GMAIL_AUTO_REPLY_QUERY", "in:inbox category:primary is:unread"),
         max_results=max(1, _env_int("GMAIL_AUTO_REPLY_MAX_RESULTS", 20)),
+    )
+
+
+def load_executive_memory_settings() -> ExecutiveMemorySettings:
+    """Load Gmail scan settings for the user-facing executive/contact memory."""
+    return ExecutiveMemorySettings(
+        query=os.getenv("EXECUTIVE_MEMORY_GMAIL_QUERY", "in:inbox category:primary"),
+        max_results=max(1, _env_int("EXECUTIVE_MEMORY_GMAIL_MAX_RESULTS", 100)),
     )
 
 

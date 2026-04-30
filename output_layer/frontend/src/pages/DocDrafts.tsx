@@ -1,7 +1,6 @@
 import React from "react";
 import { Alert, Button, Card, Empty, Space, Tag, Typography, message } from "antd";
 import { confirmDocDraft, formatApiError, getDocDrafts, rejectDocDraft, DocDraft } from "../services/api";
-import ReactMarkdown from "react-markdown";
 
 export default function DocDrafts({ refreshToken }: { refreshToken: number }) {
   const [drafts, setDrafts] = React.useState<DocDraft[]>([]);
@@ -153,7 +152,9 @@ export default function DocDrafts({ refreshToken }: { refreshToken: number }) {
                   <div>
                     <Typography.Text type="secondary">Generated Document (Markdown)</Typography.Text>
                     <Card className="surface-panel" style={{ marginTop: 8, maxHeight: 400, overflow: "auto" }}>
-                      <ReactMarkdown>{draft.generated_content}</ReactMarkdown>
+                      <Typography.Paragraph style={{ whiteSpace: "pre-wrap", marginBottom: 0 }}>
+                        {draft.generated_content}
+                      </Typography.Paragraph>
                     </Card>
                   </div>
                 ) : null}

@@ -100,6 +100,62 @@ export type DocDraftPayload = {
   drafts: DocDraft[];
 };
 
+export type ExecutiveGroupSummary = {
+  id: string;
+  name: string;
+  description: string;
+  group_type: "domain" | "manual" | "custom" | string;
+  domain: string;
+  createdAt: string;
+  updatedAt: string;
+  member_count: number;
+  suppressed_member_count: number;
+  members: Executive[];
+};
+
+export type Executive = {
+  id: string;
+  name: string;
+  email: string;
+  title: string;
+  company: string;
+  domain: string;
+  source: string;
+  sourceMessageId: string;
+  gmailMessageId: string;
+  confidence: number;
+  createdAt: string;
+  updatedAt: string;
+  lastSeenAt: string;
+  notes: string;
+  groups: Array<{
+    id: string;
+    name: string;
+    group_type: string;
+    domain: string;
+    added_by: string;
+  }>;
+};
+
+export type ExecutivePayload = {
+  executives: Executive[];
+};
+
+export type ExecutiveGroupPayload = {
+  groups: ExecutiveGroupSummary[];
+};
+
+export type ExecutiveSyncResult = {
+  scanned: number;
+  extracted: number;
+  created: number;
+  updated: number;
+  skipped: number;
+  groups_created: number;
+  members_added: number;
+  errors: string[];
+};
+
 export type NotificationPayload = {
   notifications: Array<Record<string, any>>;
 };
@@ -305,6 +361,75 @@ export function confirmDocDraft(draftId: string, driveResult: { drive_file_id: s
 export function rejectDocDraft(draftId: string) {
   return requestJson<{ status: string; id: string }>(`/api/doc-drafts/${draftId}/reject`, {
     method: "POST",
+  });
+}
+
+export function syncExecutivesFromGmail(maxResults?: number) {
+  return requestJson<ExecutiveSyncResult>("/api/executives/sync-gmail", {
+    method: "POST",
+    body: JSON.stringify(maxResults ? { max_results: maxResults } : {})
+  });
+}
+
+export function getExecutives(params: { search?: string; groupId?: string } = {}) {
+  const query = new URLSearchParams();
+  if (params.search) {
+    query.set("search", params.search);
+  }
+  if (params.groupId) {
+    query.set("group_id", params.groupId);
+  }
+  const suffix = query.toString() ? `?${query.toString()}` : "";
+  return requestJson<ExecutivePayload>(`/api/executives${suffix}`);
+}
+
+export function updateExecutive(executiveId: string, payload: Partial<Pick<Executive, "name" | "email" | "title" | "company" | "domain" | "notes">>) {
+  return requestJson<{ executive: Executive }>(`/api/executives/${executiveId}`, {
+    method: "PATCH",
+    body: JSON.stringify(payload)
+  });
+}
+
+export function hideExecutive(executiveId: string) {
+  return requestJson<{ status: string }>(`/api/executives/${executiveId}`, {
+    method: "DELETE"
+  });
+}
+
+export function getExecutiveGroups() {
+  return requestJson<ExecutiveGroupPayload>("/api/executive-groups");
+}
+
+export function createExecutiveGroup(name: string, description = "") {
+  return requestJson<{ group: ExecutiveGroupSummary }>("/api/executive-groups", {
+    method: "POST",
+    body: JSON.stringify({ name, description })
+  });
+}
+
+export function updateExecutiveGroup(groupId: string, payload: { name?: string; description?: string }) {
+  return requestJson<{ group: ExecutiveGroupSummary }>(`/api/executive-groups/${groupId}`, {
+    method: "PATCH",
+    body: JSON.stringify(payload)
+  });
+}
+
+export function deleteExecutiveGroup(groupId: string) {
+  return requestJson<{ status: string }>(`/api/executive-groups/${groupId}`, {
+    method: "DELETE"
+  });
+}
+
+export function addExecutiveToGroup(groupId: string, executiveId: string) {
+  return requestJson<{ group: ExecutiveGroupSummary; member_added: boolean }>(`/api/executive-groups/${groupId}/members`, {
+    method: "POST",
+    body: JSON.stringify({ executive_id: executiveId })
+  });
+}
+
+export function removeExecutiveFromGroup(groupId: string, executiveId: string) {
+  return requestJson<{ status: string }>(`/api/executive-groups/${groupId}/members/${executiveId}`, {
+    method: "DELETE"
   });
 }
 

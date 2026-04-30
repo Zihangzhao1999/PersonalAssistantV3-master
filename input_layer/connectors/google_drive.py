@@ -34,10 +34,11 @@ class GoogleDriveConnector(BaseConnector):
         page_size = int(self.config.get("page_size", 100))
         max_chars = int(self.config.get("max_content_chars", 12000))
         folder_name = self.config.get("folder_name")
+        configured_folder_id = self.config.get("folder_id")
         shared_drive_id = self.config.get("shared_drive_id")
         include_shared_drives = bool(self.config.get("include_shared_drives", True))
 
-        folder_id = self._resolve_folder_id(folder_name)
+        folder_id = configured_folder_id or self._resolve_folder_id(folder_name)
         if folder_id:
             files = self._walk_folder_tree(
                 provider=provider,

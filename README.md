@@ -58,6 +58,8 @@ Important environment values in `secrets/agent-analysis.env`:
 - `GMAIL_CLIENT_SECRET_FILE=gmail/credentials.json`
 - `GMAIL_TOKEN_FILE=gmail/token.json`
 - `GMAIL_QUERY=in:inbox category:primary`
+- `EXECUTIVE_MEMORY_GMAIL_QUERY=in:inbox category:primary`
+- `EXECUTIVE_MEMORY_GMAIL_MAX_RESULTS=100`
 - `GOOGLE_DRIVE_CLIENT_SECRET_FILE=gmail/credentials.json`
 - `GOOGLE_DRIVE_TOKEN_FILE=gmail/token.json`
 - `GOOGLE_DRIVE_FOLDER_NAME=...`
@@ -188,6 +190,24 @@ The Mail Reply APIs are dedicated to this workflow and do not reuse
 - `GET /api/mail-replies`
 - `POST /api/mail-replies/save`
 - `POST /api/mail-replies/send`
+
+### Executive Memory / Gmail contacts
+
+The `Executive Memory` page is a Gmail contacts and executive relationship
+memory. It scans recent `Primary` Gmail messages, stores replyable senders as
+contacts, enriches title/confidence when executive keywords are detected, and
+auto-groups non-public email domains such as `acme.com`.
+
+By default it uses its own scan window instead of `GMAIL_QUERY`:
+
+```text
+EXECUTIVE_MEMORY_GMAIL_QUERY=in:inbox category:primary
+EXECUTIVE_MEMORY_GMAIL_MAX_RESULTS=100
+```
+
+No-reply, notification, postmaster, and mailer-daemon senders are skipped so
+system newsletters such as `noreply@...` do not pollute the relationship memory.
+Manual group removals are respected on future syncs.
 
 If you previously ingested promotional mail and want to rebuild only Gmail data
 against the stricter `Primary` query, run:

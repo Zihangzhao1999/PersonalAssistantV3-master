@@ -5,6 +5,7 @@ import unittest
 from unittest.mock import patch
 
 from common.config import (
+    load_executive_memory_settings,
     load_gmail_auto_reply_settings,
     load_gmail_auto_todo_asana_settings,
     load_gmail_auto_todo_settings,
@@ -49,6 +50,27 @@ class GmailQueryConfigTests(unittest.TestCase):
             settings = load_gmail_auto_reply_settings()
 
         self.assertEqual(settings.query, "label:customer is:unread")
+
+    def test_executive_memory_defaults_to_primary_inbox_with_larger_window(self):
+        with patch.dict(os.environ, {}, clear=True):
+            settings = load_executive_memory_settings()
+
+        self.assertEqual(settings.query, "in:inbox category:primary")
+        self.assertEqual(settings.max_results, 100)
+
+    def test_executive_memory_respects_explicit_query_and_limit(self):
+        with patch.dict(
+            os.environ,
+            {
+                "EXECUTIVE_MEMORY_GMAIL_QUERY": "from:customer@example.com",
+                "EXECUTIVE_MEMORY_GMAIL_MAX_RESULTS": "250",
+            },
+            clear=True,
+        ):
+            settings = load_executive_memory_settings()
+
+        self.assertEqual(settings.query, "from:customer@example.com")
+        self.assertEqual(settings.max_results, 250)
 
     def test_gmail_auto_todo_asana_settings_require_project_name_and_do_not_fallback_to_default_gid(self):
         with patch.dict(
