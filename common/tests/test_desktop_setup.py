@@ -106,6 +106,19 @@ class DesktopSetupStoreTests(unittest.TestCase):
         self.assertEqual(status["refresh_result"]["status"], "completed")
         refresh_pipeline.assert_called_once()
 
+    def test_save_config_default_does_not_trigger_refresh(self):
+        with patch.dict(os.environ, {}, clear=True), patch.object(
+            DesktopSetupStore,
+            "refresh_pipeline",
+            return_value={"status": "completed", "message": "ok"},
+        ) as refresh_pipeline:
+            store = DesktopSetupStore(self.temp_dir)
+            status = store.save_config({"GMAIL_QUERY": "in:inbox category:primary newer_than:7d"})
+
+        self.assertIn("GMAIL_QUERY=in:inbox category:primary newer_than:7d", store.env_file.read_text(encoding="utf-8"))
+        self.assertNotIn("refresh_result", status)
+        refresh_pipeline.assert_not_called()
+
     def test_save_config_keeps_saved_values_when_refresh_fails(self):
         with patch.dict(os.environ, {}, clear=True), patch.object(
             DesktopSetupStore,

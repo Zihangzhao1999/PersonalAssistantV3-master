@@ -238,8 +238,15 @@ def create_handler(
 
         def do_POST(self):
             """Handle login, ask, feedback, draft actions, preferences, and manual distribution."""
-            self._refresh()
             payload = read_json_request(self)
+            if self.path == "/api/desktop-setup/config":
+                try:
+                    status = collector.store.save_desktop_setup_config(payload)
+                    write_json_response(self, status)
+                except ValueError as exc:
+                    write_json_response(self, {"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                return
+            self._refresh()
             if self.path == "/api/auth/login":
                 user_id = payload.get("user_id", "").strip()
                 password = payload.get("password", "").strip()
@@ -253,14 +260,6 @@ def create_handler(
                     return
                 token = issue_token(user.user_id, user.email)
                 write_json_response(self, {"token": token, "user": user.to_dict()})
-                return
-            if self.path == "/api/desktop-setup/config":
-                try:
-                    status = collector.store.save_desktop_setup_config(payload, refresh=True)
-                    collector.refresh_for_request()
-                    write_json_response(self, status)
-                except ValueError as exc:
-                    write_json_response(self, {"error": str(exc)}, HTTPStatus.BAD_REQUEST)
                 return
             if self.path == "/api/desktop-setup/google-credentials":
                 try:
@@ -655,8 +654,7 @@ def create_fastapi_app(
     @app.post("/api/desktop-setup/config")
     def desktop_setup_config(payload: dict):
         try:
-            status = collector.store.save_desktop_setup_config(payload, refresh=True)
-            collector.refresh_for_request()
+            status = collector.store.save_desktop_setup_config(payload)
             return status
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc

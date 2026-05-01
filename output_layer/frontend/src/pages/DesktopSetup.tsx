@@ -48,15 +48,8 @@ export default function DesktopSetup({ refreshToken = 0 }: { refreshToken?: numb
           return true;
         })
       );
-      const updated = await saveDesktopSetupConfig(payload);
-      const refreshResult = updated.refresh_result;
-      if (refreshResult?.status === "failed") {
-        message.warning(refreshResult.message || "Setup saved, but data refresh failed.");
-      } else if (refreshResult) {
-        message.success("Setup saved and data refresh completed.");
-      } else {
-        message.success("Desktop setup saved.");
-      }
+      await saveDesktopSetupConfig(payload);
+      message.success("Desktop setup saved. Restart Skylar to apply background automation changes.");
       load();
     } catch (error) {
       if (error instanceof Error && "errorFields" in error) {
@@ -202,7 +195,7 @@ export default function DesktopSetup({ refreshToken = 0 }: { refreshToken?: numb
           </Row>
           <Space wrap>
             <Button type="primary" onClick={saveConfig} loading={saving}>
-              {saving ? "Saving and refreshing..." : "Save setup"}
+              {saving ? "Saving..." : "Save setup"}
             </Button>
             <Button onClick={load}>Reload</Button>
           </Space>
