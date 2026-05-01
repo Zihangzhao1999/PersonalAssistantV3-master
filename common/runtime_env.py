@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import re
 import sys
+import json
 from pathlib import Path
 
 _LOADED = False
@@ -117,14 +118,15 @@ def configured_secrets_dir() -> Path | None:
 def platform_default_secrets_dir() -> Path | None:
     """Return the conventional per-user secrets directory for the current OS."""
 
+    app_name = platform_app_name()
     if sys.platform == "darwin":
-        return Path.home() / "Library" / "Application Support" / "agent-analysis" / "secrets"
+        return Path.home() / "Library" / "Application Support" / app_name / "secrets"
     if os.name == "nt":
         return windows_localappdata_secrets_dir()
     xdg_config_home = os.getenv("XDG_CONFIG_HOME")
     if xdg_config_home:
-        return Path(xdg_config_home) / "agent-analysis" / "secrets"
-    return Path.home() / ".config" / "agent-analysis" / "secrets"
+        return Path(xdg_config_home) / app_name / "secrets"
+    return Path.home() / ".config" / app_name / "secrets"
 
 
 def windows_localappdata_secrets_dir() -> Path | None:
@@ -133,7 +135,38 @@ def windows_localappdata_secrets_dir() -> Path | None:
     local_appdata = os.getenv("LOCALAPPDATA")
     if not local_appdata:
         return None
-    return Path(local_appdata) / "agent-analysis" / "secrets"
+    return Path(local_appdata) / platform_app_name() / "secrets"
+
+
+def platform_app_name() -> str:
+    """Return the per-user app folder name for developer and packaged runs."""
+
+    configured = os.getenv("AGENT_ANALYSIS_APP_NAME")
+    if configured:
+        return configured
+    if os.getenv("SKYLAR_PACKAGED"):
+        return "Skylar"
+    return "agent-analysis"
+
+
+def platform_default_data_dir() -> Path | None:
+    """Return the default writable data directory for packaged desktop runs."""
+
+    configured = os.getenv("APP_DATA_DIR")
+    if configured:
+        return Path(os.path.expandvars(os.path.expanduser(configured)))
+    if not os.getenv("SKYLAR_PACKAGED"):
+        return None
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / platform_app_name() / "data"
+    if os.name == "nt":
+        local_appdata = os.getenv("LOCALAPPDATA")
+        if local_appdata:
+            return Path(local_appdata) / platform_app_name() / "data"
+    xdg_data_home = os.getenv("XDG_DATA_HOME")
+    if xdg_data_home:
+        return Path(xdg_data_home) / platform_app_name() / "data"
+    return Path.home() / ".local" / "share" / platform_app_name() / "data"
 
 
 def load_standard_env_defaults() -> None:
@@ -141,6 +174,9 @@ def load_standard_env_defaults() -> None:
 
     load_runtime_environment()
     reconcile_repository_file_env()
+    packaged_data_dir = platform_default_data_dir()
+    if packaged_data_dir is not None:
+        os.environ.setdefault("APP_DATA_DIR", str(packaged_data_dir))
     os.environ.setdefault("REDIS_URL", "redis://127.0.0.1:6380/15")
     os.environ.setdefault("PREFER_REDIS", "true")
     os.environ.setdefault("INPUT_REDIS_URL", os.environ["REDIS_URL"])
@@ -235,7 +271,12 @@ def _safe_path_exists(path: Path) -> bool:
 
 
 def _strip_wrapping_quotes(value: str) -> str:
-    if len(value) >= 2 and value[0] == value[-1] and value[0] in {"'", '"'}:
+    if len(value) >= 2 and value[0] == value[-1] == '"':
+        try:
+            return str(json.loads(value))
+        except json.JSONDecodeError:
+            return value[1:-1]
+    if len(value) >= 2 and value[0] == value[-1] and value[0] == "'":
         return value[1:-1]
     return value
 

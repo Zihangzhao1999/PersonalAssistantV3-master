@@ -23,6 +23,7 @@ class RuntimeEnvTests(unittest.TestCase):
             "INPUT_REDIS_URL",
             "OUTPUT_REDIS_URL",
             "PREFER_REDIS",
+            "RSS_FEED_URLS",
         ]
         self._original_env = {key: os.getenv(key) for key in self._keys}
         self._temp_roots: list[Path] = []
@@ -192,6 +193,21 @@ class RuntimeEnvTests(unittest.TestCase):
         self.assertEqual(os.environ["INPUT_REDIS_URL"], "redis://127.0.0.1:6380/15")
         self.assertEqual(os.environ["OUTPUT_REDIS_URL"], "redis://127.0.0.1:6380/15")
         self.assertEqual(os.environ["PREFER_REDIS"], "true")
+
+    def test_env_loader_decodes_json_quoted_multiline_values(self):
+        repo_root = self._make_temp_root("repo-multiline-env-")
+        secrets_dir = repo_root / "secrets"
+        secrets_dir.mkdir(parents=True, exist_ok=True)
+        (secrets_dir / "agent-analysis.env").write_text(
+            'RSS_FEED_URLS="https://example.com/feed.xml\\nhttps://example.org/rss"\n',
+            encoding="utf-8",
+        )
+
+        self._clear_runtime_env()
+        with patch.object(runtime_env, "repository_root", return_value=repo_root):
+            runtime_env.load_runtime_environment(force=True)
+
+        self.assertEqual(os.environ["RSS_FEED_URLS"], "https://example.com/feed.xml\nhttps://example.org/rss")
 
     def _clear_runtime_env(self) -> None:
         for key in self._keys:

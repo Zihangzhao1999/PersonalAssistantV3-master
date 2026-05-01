@@ -8,6 +8,7 @@ from pathlib import Path
 from common.bus import get_bus
 from common.config import load_output_layer_settings
 from common.constants import CHANNEL_MEMORY_FEEDBACK, DATA_DIR
+from common.desktop_setup import DesktopSetupStore
 from common.utils import read_json_file, stable_event_id, utc_now, write_json_file
 from output_layer.backend.api.auth import generate_password_salt, hash_password
 from output_layer.backend.distributors.email_sender import EmailSender
@@ -36,6 +37,7 @@ class OutputStore:
         database_path = self.base_dir.parent / "output_layer.db" if base_dir is not None else Path(settings.database_path)
         self.persistence = OutputPersistence(database_path)
         self.executive_memory = ExecutiveMemoryStore(database_path)
+        self.desktop_setup = DesktopSetupStore()
         self.email_sender = EmailSender()
         self.gmail_reply_sender = GmailReplySender()
         self.mobile_sender = MobileSender()
@@ -477,6 +479,30 @@ class OutputStore:
         if preference is None:
             raise ValueError("User profile is unavailable.")
         return preference
+
+    def get_desktop_setup_status(self) -> dict:
+        """Return masked first-run desktop setup state."""
+        return self.desktop_setup.status()
+
+    def get_desktop_setup_schema(self) -> dict:
+        """Return editable first-run desktop setup schema."""
+        return self.desktop_setup.schema()
+
+    def save_desktop_setup_config(self, payload: dict, *, refresh: bool = False) -> dict:
+        """Persist desktop setup env fields to the user secrets directory."""
+        return self.desktop_setup.save_config(payload, refresh=refresh)
+
+    def save_desktop_google_credentials(self, credentials_json: str) -> dict:
+        """Persist a Google OAuth credentials.json payload."""
+        return self.desktop_setup.save_google_credentials(credentials_json)
+
+    def start_desktop_google_oauth(self, redirect_uri: str) -> dict:
+        """Build a Google OAuth authorization URL for the desktop setup flow."""
+        return self.desktop_setup.build_google_oauth_url(redirect_uri)
+
+    def complete_desktop_google_oauth(self, *, state: str, code: str, redirect_uri: str) -> Path:
+        """Exchange a Google OAuth code and save the shared token."""
+        return self.desktop_setup.complete_google_oauth(state=state, code=code, redirect_uri=redirect_uri)
 
     def get_user_preference(self, user_id: str) -> dict:
         """Return one persisted user preference payload in API-friendly form."""

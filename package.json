@@ -1,0 +1,11 @@
+{
+  "name": "skylar-workspace",
+  "private": true,
+  "scripts": {
+    "frontend:build": "npm --prefix output_layer/frontend run build",
+    "desktop:dev": "npm --prefix desktop run dev",
+    "desktop:prepare": "npm --prefix desktop run prepare:runtime",
+    "desktop:build:win": "npm --prefix output_layer/frontend run build && npm --prefix desktop run build:win",
+    "desktop:build:mac": "npm --prefix output_layer/frontend run build && npm --prefix desktop run build:mac"
+  }
+}

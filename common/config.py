@@ -236,8 +236,14 @@ class OutputLayerSettings:
 
 def load_runtime_settings() -> RuntimeSettings:
     """Load process-level settings that affect the shared runtime helpers."""
+    from common.runtime_env import platform_default_data_dir
+
+    data_dir = os.getenv("APP_DATA_DIR")
+    if not data_dir:
+        packaged_data_dir = platform_default_data_dir()
+        data_dir = str(packaged_data_dir) if packaged_data_dir is not None else "data"
     return RuntimeSettings(
-        data_dir=os.getenv("APP_DATA_DIR", "data"),
+        data_dir=data_dir,
         redis_url=os.getenv("REDIS_URL") or os.getenv("INPUT_REDIS_URL") or os.getenv("OUTPUT_REDIS_URL"),
         prefer_redis=_env_bool("PREFER_REDIS", True),
     )

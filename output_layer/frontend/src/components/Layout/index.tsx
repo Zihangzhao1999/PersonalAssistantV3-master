@@ -9,6 +9,7 @@ type Props = {
   outputApiError: string;
   websocketConnected: boolean;
   latestChannel?: string;
+  setupIncomplete?: boolean;
 };
 
 const ITEMS = [
@@ -20,7 +21,8 @@ const ITEMS = [
   { key: "executive-memory", label: "Executive Memory" },
   { key: "briefings", label: "Briefings" },
   { key: "search", label: "Knowledge Q&A" },
-  { key: "settings", label: "Settings" }
+  { key: "settings", label: "Settings" },
+  { key: "setup", label: "Setup" }
 ];
 
 const PAGE_META: Record<string, { eyebrow: string; title: string; description: string }> = {
@@ -69,6 +71,11 @@ const PAGE_META: Record<string, { eyebrow: string; title: string; description: s
     title: "Runtime and delivery settings",
     description: "Manage authentication, notification routing, analyst feedback, and operational status from one professional settings console.",
   },
+  setup: {
+    eyebrow: "First-run setup",
+    title: "Skylar desktop setup",
+    description: "Configure local Gmail, Drive, Asana, and LLM credentials without editing files or using a terminal.",
+  },
 };
 
 function StatusCard({
@@ -98,7 +105,8 @@ export default function AppLayout({
   outputApiHealthy,
   outputApiError,
   websocketConnected,
-  latestChannel
+  latestChannel,
+  setupIncomplete = false
 }: Props) {
   const meta = PAGE_META[currentPage] || PAGE_META.dashboard;
 
@@ -163,6 +171,14 @@ export default function AppLayout({
                 type="warning"
                 showIcon
                 message={outputApiError || "Output API is currently unavailable. Pages may look empty until the backend comes back."}
+              />
+            ) : null}
+            {setupIncomplete ? (
+              <Alert
+                className="topbar-alert"
+                type="info"
+                showIcon
+                message="Desktop setup is incomplete. Complete setup before relying on Gmail, Drive, Asana, and LLM automation."
               />
             ) : null}
           </div>

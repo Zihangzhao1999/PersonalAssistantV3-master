@@ -1,0 +1,18 @@
+{
+  "name": "skylar-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Skylar desktop shell for the local full-stack runtime.",
+  "main": "main.cjs",
+  "scripts": {
+    "dev": "electron .",
+    "prepare:runtime": "node prepare-runtime.cjs",
+    "build:win": "npm run prepare:runtime && electron-builder --config electron-builder.yml --win nsis",
+    "build:mac": "npm run prepare:runtime && electron-builder --config electron-builder.yml --mac dmg"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "electron": "^33.4.11",
+    "electron-builder": "^25.1.8"
+  }
+}

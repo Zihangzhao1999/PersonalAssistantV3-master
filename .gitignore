@@ -10,6 +10,10 @@
 /data/
 /output_layer/frontend/node_modules/
 /output_layer/frontend/dist/
+/desktop/node_modules/
+/desktop/release/
+/desktop/runtime/python/
+/desktop/runtime/redis/
 /.venv/
 /__pycache__/
 __pycache__/

@@ -9,6 +9,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from common.config import load_output_layer_settings
+from common.desktop_setup import oauth_callback_html
 from common.http import read_json_request, write_json_response, write_text_response
 from output_layer.backend.api.auth import authenticate, bearer_token_from_headers, issue_token
 from output_layer.backend.api.search import search_memory
@@ -22,6 +23,7 @@ from output_layer.backend.service import OutputCollectorService
 try:
     from fastapi import FastAPI, HTTPException, Request as FastAPIRequest, WebSocket, WebSocketDisconnect
     from fastapi.middleware.cors import CORSMiddleware
+    from fastapi.responses import HTMLResponse
 except Exception:  # pragma: no cover - optional runtime dependency
     FastAPI = None
     HTTPException = Exception
@@ -29,6 +31,7 @@ except Exception:  # pragma: no cover - optional runtime dependency
     WebSocket = None
     WebSocketDisconnect = Exception
     CORSMiddleware = None
+    HTMLResponse = None
 
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -52,6 +55,11 @@ def _query_flag(parsed_query: str, key: str) -> bool:
 def _user_id_from_auth(auth: dict | None) -> str:
     """Use the authenticated user when present, with a local dev fallback."""
     return str((auth or {}).get("user_id") or "local")
+
+
+def _callback_url_from_host(host: str | None) -> str:
+    host = host or "127.0.0.1:8002"
+    return f"http://{host}/api/desktop-setup/google-oauth/callback"
 
 
 def create_handler(
@@ -100,6 +108,26 @@ def create_handler(
             parsed = urlparse(self.path)
             if parsed.path == "/health":
                 write_json_response(self, {"status": "ok", "service": "output_layer"})
+                return
+            if parsed.path == "/api/desktop-setup/status":
+                write_json_response(self, collector.store.get_desktop_setup_status())
+                return
+            if parsed.path == "/api/desktop-setup/schema":
+                write_json_response(self, collector.store.get_desktop_setup_schema())
+                return
+            if parsed.path == "/api/desktop-setup/google-oauth/callback":
+                query = parse_qs(parsed.query)
+                try:
+                    token_file = collector.store.complete_desktop_google_oauth(
+                        state=query.get("state", [""])[0],
+                        code=query.get("code", [""])[0],
+                        redirect_uri=_callback_url_from_host(self.headers.get("Host")),
+                    )
+                    html = oauth_callback_html(True, f"Google OAuth token saved to {token_file}.")
+                    write_text_response(self, html, content_type="text/html; charset=utf-8")
+                except Exception as exc:
+                    html = oauth_callback_html(False, str(exc))
+                    write_text_response(self, html, status=HTTPStatus.BAD_REQUEST, content_type="text/html; charset=utf-8")
                 return
             if parsed.path == "/api/risks":
                 write_json_response(self, collector.store.get_risks())
@@ -225,6 +253,32 @@ def create_handler(
                     return
                 token = issue_token(user.user_id, user.email)
                 write_json_response(self, {"token": token, "user": user.to_dict()})
+                return
+            if self.path == "/api/desktop-setup/config":
+                try:
+                    status = collector.store.save_desktop_setup_config(payload, refresh=True)
+                    collector.refresh_for_request()
+                    write_json_response(self, status)
+                except ValueError as exc:
+                    write_json_response(self, {"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                return
+            if self.path == "/api/desktop-setup/google-credentials":
+                try:
+                    write_json_response(
+                        self,
+                        collector.store.save_desktop_google_credentials(str(payload.get("credentials_json", ""))),
+                    )
+                except ValueError as exc:
+                    write_json_response(self, {"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                return
+            if self.path == "/api/desktop-setup/google-oauth/start":
+                try:
+                    write_json_response(
+                        self,
+                        collector.store.start_desktop_google_oauth(_callback_url_from_host(self.headers.get("Host"))),
+                    )
+                except (RuntimeError, ValueError) as exc:
+                    write_json_response(self, {"error": str(exc)}, HTTPStatus.BAD_REQUEST)
                 return
             if self.path == "/api/ask":
                 auth = self._auth(required=False) or {}
@@ -589,6 +643,49 @@ def create_fastapi_app(
     def health():
         collector.refresh_for_request()
         return {"status": "ok", "service": "output_layer"}
+
+    @app.get("/api/desktop-setup/status")
+    def desktop_setup_status():
+        return collector.store.get_desktop_setup_status()
+
+    @app.get("/api/desktop-setup/schema")
+    def desktop_setup_schema():
+        return collector.store.get_desktop_setup_schema()
+
+    @app.post("/api/desktop-setup/config")
+    def desktop_setup_config(payload: dict):
+        try:
+            status = collector.store.save_desktop_setup_config(payload, refresh=True)
+            collector.refresh_for_request()
+            return status
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/desktop-setup/google-credentials")
+    def desktop_setup_google_credentials(payload: dict):
+        try:
+            return collector.store.save_desktop_google_credentials(str(payload.get("credentials_json", "")))
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/desktop-setup/google-oauth/start")
+    def desktop_setup_google_oauth_start(request: FastAPIRequest):
+        try:
+            return collector.store.start_desktop_google_oauth(_callback_url_from_host(request.headers.get("host")))
+        except (RuntimeError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/desktop-setup/google-oauth/callback", response_class=HTMLResponse)
+    def desktop_setup_google_oauth_callback(request: FastAPIRequest, state: str = "", code: str = ""):
+        try:
+            token_file = collector.store.complete_desktop_google_oauth(
+                state=state,
+                code=code,
+                redirect_uri=_callback_url_from_host(request.headers.get("host")),
+            )
+            return oauth_callback_html(True, f"Google OAuth token saved to {token_file}.")
+        except Exception as exc:
+            return HTMLResponse(oauth_callback_html(False, str(exc)), status_code=400)
 
     @app.get("/api/risks")
     def risks():

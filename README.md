@@ -41,6 +41,56 @@ The one-command full-stack launchers will start Redis automatically if a local
 uses port `6380` and disables persistence on purpose, because Redis is used here
 as a developer-local message bus rather than the system of record.
 
+## Desktop Packaging
+
+Skylar can be packaged as a Windows or macOS desktop app using the Electron shell
+in `desktop/`. The desktop app starts the local Python runtime, project Redis,
+APIs, workers, and built React frontend automatically, then opens Skylar in a
+native desktop window.
+
+Builds are platform-specific. Run the Windows build on Windows and the macOS
+build on macOS because the packaged Python environment and native dependencies
+must match the target OS.
+
+```powershell
+npm --prefix output_layer/frontend install
+npm --prefix desktop install
+npm run desktop:build:win
+```
+
+```bash
+npm --prefix output_layer/frontend install
+npm --prefix desktop install
+npm run desktop:build:mac
+```
+
+Before packaging, `desktop:build:*` runs `scripts/prepare_desktop_runtime.py`.
+That script creates `desktop/runtime/python` from the current Python
+interpreter, installs `requirements.txt`, and copies a local `redis-server`
+binary into `desktop/runtime/redis` when available. If Redis is not discoverable,
+install Redis or set `REDIS_SERVER_BIN` before building the installer.
+
+On Windows, if Redis is installed through Chocolatey, do not package
+`C:\ProgramData\chocolatey\bin\redis-server.exe`; that file is only a shim and
+will fail after packaging. The runtime preparation script resolves it to the
+real Redis tools directory at `C:\ProgramData\chocolatey\lib\redis\tools` and
+copies `redis-server.exe` plus the required `msys-*.dll` files. If you previously
+built with the shim, delete `desktop/runtime/redis` and `desktop/release`, then
+rerun the desktop build.
+
+Packaged runtime data is written to the user's app data directory, not the
+installation directory:
+
+- Windows: `%LOCALAPPDATA%\Skylar`
+- macOS: `~/Library/Application Support/Skylar`
+
+The desktop first-run setup page stores local secrets under the same user data
+root and guides the user through Google OAuth plus Asana, Drive, and DashScope
+configuration. Real `secrets/`, `token.json`, `agent-analysis.env`, `data/`,
+and `node_modules/` are not included in the installer. macOS distribution should
+be signed and notarized with an Apple Developer ID before sharing outside a
+development machine.
+
 ## Configuration
 
 The project uses repo-local secrets by default.
@@ -176,6 +226,7 @@ the shared Google token in `secrets/gmail/token.json` must include:
 - Gmail read/modify access
 - Gmail send access
 - Google Drive readonly access
+- Google Drive file creation access
 
 Regenerate the shared token with the updated generator if your current token was
 created before Mail Reply was added:

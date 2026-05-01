@@ -1,0 +1,83 @@
+appId: com.skylar.desktop
+productName: Skylar
+directories:
+  output: release
+files:
+  - main.cjs
+  - preload.cjs
+  - prepare-runtime.cjs
+  - package.json
+extraResources:
+  - from: runtime
+    to: runtime
+    filter:
+      - "**/*"
+  - from: ../common
+    to: app/common
+    filter:
+      - "**/*"
+      - "!**/__pycache__/**"
+      - "!**/*.pyc"
+  - from: ../input_layer
+    to: app/input_layer
+    filter:
+      - "**/*"
+      - "!**/__pycache__/**"
+      - "!**/*.pyc"
+      - "!**/.env*"
+  - from: ../memory_layer
+    to: app/memory_layer
+    filter:
+      - "**/*"
+      - "!**/__pycache__/**"
+      - "!**/*.pyc"
+  - from: ../perception_layer
+    to: app/perception_layer
+    filter:
+      - "**/*"
+      - "!**/__pycache__/**"
+      - "!**/*.pyc"
+      - "!data/fasttext/**"
+      - "!data/models/**"
+      - "!data/tmp/**"
+  - from: ../reasoning_layer
+    to: app/reasoning_layer
+    filter:
+      - "**/*"
+      - "!**/__pycache__/**"
+      - "!**/*.pyc"
+  - from: ../output_layer/backend
+    to: app/output_layer/backend
+    filter:
+      - "**/*"
+      - "!**/__pycache__/**"
+      - "!**/*.pyc"
+  - from: ../output_layer/frontend/dist
+    to: app/output_layer/frontend/dist
+    filter:
+      - "**/*"
+  - from: ../scripts
+    to: app/scripts
+    filter:
+      - "**/*"
+      - "!**/__pycache__/**"
+      - "!**/*.pyc"
+  - from: ../repo_bootstrap.py
+    to: app/repo_bootstrap.py
+  - from: ../requirements.txt
+    to: app/requirements.txt
+win:
+  target:
+    - nsis
+  artifactName: "Skylar-${version}-Setup.${ext}"
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+mac:
+  target:
+    - dmg
+  category: public.app-category.productivity
+  artifactName: "Skylar-${version}.${ext}"
+dmg:
+  title: "Skylar"

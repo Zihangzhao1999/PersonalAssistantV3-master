@@ -720,9 +720,40 @@ def discover_redis_server() -> str | None:
     else:
         candidates.extend(("/opt/homebrew/bin/redis-server", "/usr/local/bin/redis-server"))
     for candidate in candidates:
-        if candidate and Path(candidate).exists():
-            return str(Path(candidate))
+        redis_server = resolve_redis_server_binary(candidate)
+        if redis_server:
+            return str(redis_server)
     return None
+
+
+def resolve_redis_server_binary(candidate: str | None) -> Path | None:
+    """Resolve redis-server to the real executable, not a Chocolatey shim."""
+    if not candidate:
+        return None
+    path = Path(candidate)
+    if not path.exists():
+        return None
+    if os.name == "nt" and is_chocolatey_redis_shim(path):
+        resolved = chocolatey_tools_redis_server(path)
+        if resolved.exists():
+            return resolved
+    return path
+
+
+def is_chocolatey_redis_shim(path: Path) -> bool:
+    normalized = str(path).replace("/", "\\").lower()
+    return normalized.endswith(r"\chocolatey\bin\redis-server.exe")
+
+
+def chocolatey_tools_redis_server(path: Path) -> Path:
+    parts = list(path.parts)
+    lower_parts = [part.lower() for part in parts]
+    try:
+        chocolatey_index = lower_parts.index("chocolatey")
+    except ValueError:
+        return path
+    root = Path(*parts[: chocolatey_index + 1])
+    return root / "lib" / "redis" / "tools" / "redis-server.exe"
 
 
 def metadata_path(process: ManagedProcess) -> Path:

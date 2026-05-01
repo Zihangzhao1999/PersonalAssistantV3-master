@@ -183,6 +183,58 @@ export type HealthPayload = {
   service?: string;
 };
 
+export type DesktopSetupFieldStatus = {
+  key: string;
+  label: string;
+  module: string;
+  required: boolean;
+  secret: boolean;
+  kind: "text" | "password" | "boolean" | "number" | "textarea" | string;
+  source: "environment" | "local_config" | "default" | "missing" | string;
+  configured: boolean;
+  value: string;
+};
+
+export type DesktopSetupModuleStatus = {
+  configured: boolean;
+  missing: string[];
+};
+
+export type DesktopSetupStatusPayload = {
+  secrets_dir: string;
+  env_file: string;
+  google_credentials_configured: boolean;
+  google_token_configured: boolean;
+  setup_complete: boolean;
+  fields: Record<string, DesktopSetupFieldStatus>;
+  modules: Record<string, DesktopSetupModuleStatus>;
+  refresh_result?: DesktopSetupRefreshResult;
+};
+
+export type DesktopSetupRefreshStep = {
+  status: "completed" | "failed" | string;
+  returncode?: number;
+  logs?: Record<string, string>;
+};
+
+export type DesktopSetupRefreshResult = {
+  status: "completed" | "failed" | string;
+  input?: DesktopSetupRefreshStep | null;
+  perception?: DesktopSetupRefreshStep | null;
+  message?: string;
+  logs?: Record<string, string>;
+};
+
+export type DesktopSetupSchemaPayload = Omit<DesktopSetupStatusPayload, "fields"> & {
+  fields: DesktopSetupFieldStatus[];
+  google_scopes: string[];
+};
+
+export type DesktopGoogleOAuthStartPayload = {
+  authorization_url: string;
+  state: string;
+};
+
 export type ApiRequestErrorKind = "http" | "network";
 
 function resolveApiBase() {
@@ -461,6 +513,35 @@ export function getPreferences() {
 
 export function getOutputHealth() {
   return requestJson<HealthPayload>("/health");
+}
+
+export function getDesktopSetupStatus() {
+  return requestJson<DesktopSetupStatusPayload>("/api/desktop-setup/status");
+}
+
+export function getDesktopSetupSchema() {
+  return requestJson<DesktopSetupSchemaPayload>("/api/desktop-setup/schema");
+}
+
+export function saveDesktopSetupConfig(payload: Record<string, any>) {
+  return requestJson<DesktopSetupStatusPayload>("/api/desktop-setup/config", {
+    method: "POST",
+    body: JSON.stringify(payload)
+  });
+}
+
+export function saveDesktopGoogleCredentials(credentialsJson: string) {
+  return requestJson<DesktopSetupStatusPayload>("/api/desktop-setup/google-credentials", {
+    method: "POST",
+    body: JSON.stringify({ credentials_json: credentialsJson })
+  });
+}
+
+export function startDesktopGoogleOAuth() {
+  return requestJson<DesktopGoogleOAuthStartPayload>("/api/desktop-setup/google-oauth/start", {
+    method: "POST",
+    body: JSON.stringify({})
+  });
 }
 
 export function savePreferences(preference: Record<string, any>) {

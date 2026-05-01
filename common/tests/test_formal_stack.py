@@ -453,5 +453,21 @@ class FormalStackTests(unittest.TestCase):
 
         self.assertEqual(discovered, target)
 
+    def test_discover_redis_server_resolves_chocolatey_shim_to_tools_binary(self):
+        shim = Path(r"C:\ProgramData\chocolatey\bin\redis-server.exe")
+        tools = Path(r"C:\ProgramData\chocolatey\lib\redis\tools\redis-server.exe")
+
+        def fake_exists(path: Path) -> bool:
+            return path in {shim, tools}
+
+        with patch.object(formal_stack.os, "name", "nt"), patch.dict(
+            os.environ, {"REDIS_SERVER_BIN": ""}, clear=False
+        ), patch.object(formal_stack.shutil, "which", return_value=str(shim)), patch.object(
+            Path, "exists", fake_exists
+        ):
+            discovered = formal_stack.discover_redis_server()
+
+        self.assertEqual(discovered, str(tools))
+
 if __name__ == "__main__":
     unittest.main()

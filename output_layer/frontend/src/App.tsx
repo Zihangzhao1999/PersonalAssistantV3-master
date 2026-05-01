@@ -10,8 +10,10 @@ import ExecutiveMemory from "./pages/ExecutiveMemory";
 import Briefings from "./pages/Briefings";
 import Search from "./pages/Search";
 import Settings from "./pages/Settings";
+import DesktopSetup from "./pages/DesktopSetup";
 import AppLayout from "./components/Layout";
 import { TaskCacheProvider } from "./contexts/TaskCacheContext";
+import { DesktopSetupStatusPayload, getDesktopSetupStatus } from "./services/api";
 import { buildWebSocketUrl } from "./services/websocket";
 import { useOutputApiHealth } from "./hooks/useOutputApiHealth";
 import { useWebSocket } from "./hooks/useWebSocket";
@@ -27,6 +29,7 @@ const PAGE_TITLES: Record<string, string> = {
   briefings: "Executive Briefings",
   search: "Knowledge Q&A",
   settings: "Workspace Settings",
+  setup: "Setup",
 };
 
 function currentPageFromHash() {
@@ -40,6 +43,7 @@ export default function App() {
   const { connected, latestMessage } = useWebSocket(buildWebSocketUrl());
   const { healthy: apiHealthy, error: apiError } = useOutputApiHealth();
   const [refreshToken, setRefreshToken] = useState(0);
+  const [setupStatus, setSetupStatus] = useState<DesktopSetupStatusPayload | null>(null);
 
   useEffect(() => {
     const onHashChange = () => setPage(currentPageFromHash());
@@ -53,6 +57,18 @@ export default function App() {
       setRefreshToken((value) => value + 1);
     }
   }, [latestMessage]);
+
+  useEffect(() => {
+    getDesktopSetupStatus()
+      .then((payload) => {
+        setSetupStatus(payload);
+        if (!payload.setup_complete && currentPageFromHash() !== "setup") {
+          window.location.hash = "setup";
+          setPage("setup");
+        }
+      })
+      .catch(() => undefined);
+  }, []);
 
   const goTo = (nextPage: string) => {
     window.location.hash = nextPage;
@@ -81,6 +97,8 @@ export default function App() {
     content = <Search refreshToken={refreshToken} />;
   } else if (page === "settings") {
     content = <Settings refreshToken={refreshToken} websocketConnected={connected} />;
+  } else if (page === "setup") {
+    content = <DesktopSetup refreshToken={refreshToken} />;
   }
 
   return (
@@ -92,6 +110,7 @@ export default function App() {
         outputApiError={apiError}
         websocketConnected={connected}
         latestChannel={latestMessage?.channel}
+        setupIncomplete={setupStatus ? !setupStatus.setup_complete : false}
       >
         <div key={page} className="page-enter">
           {content}
