@@ -370,6 +370,43 @@ body::before {
   margin-bottom: 18px;
 }
 
+.desktop-update-card {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 16px;
+  align-items: center;
+  margin-bottom: 18px;
+  padding: 14px 16px;
+  border: 1px solid rgba(100, 125, 149, 0.22);
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.72);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 12px 28px rgba(44, 59, 78, 0.05);
+}
+
+.desktop-update-card.available,
+.desktop-update-card.downloaded {
+  border-color: rgba(181, 122, 57, 0.32);
+  background: rgba(255, 250, 240, 0.82);
+}
+
+.desktop-update-card.error {
+  border-color: rgba(183, 75, 82, 0.28);
+  background: rgba(255, 246, 245, 0.84);
+}
+
+.desktop-update-title {
+  color: #1d2d3e;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.desktop-update-alert {
+  margin-top: 10px;
+  border-radius: 12px !important;
+}
+
 .banner-title {
   margin: 0 !important;
   color: #142231 !important;
@@ -712,6 +749,10 @@ body::before {
 
   .settings-grid,
   .briefing-sections {
+    grid-template-columns: 1fr;
+  }
+
+  .desktop-update-card {
     grid-template-columns: 1fr;
   }
 

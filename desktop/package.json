@@ -10,7 +10,9 @@
     "build:win": "npm run prepare:runtime && electron-builder --config electron-builder.yml --win nsis",
     "build:mac": "npm run prepare:runtime && electron-builder --config electron-builder.yml --mac dmg"
   },
-  "dependencies": {},
+  "dependencies": {
+    "electron-updater": "^6.8.3"
+  },
   "devDependencies": {
     "electron": "^33.4.11",
     "electron-builder": "^25.1.8"

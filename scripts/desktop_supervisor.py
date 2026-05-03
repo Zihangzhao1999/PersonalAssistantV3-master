@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import subprocess
 import sys
@@ -54,10 +55,55 @@ def apply_desktop_environment(user_data_dir: Path, resource_root: Path) -> None:
         validate_bundled_redis(redis_bin)
         os.environ.setdefault("REDIS_SERVER_BIN", str(redis_bin))
 
+    load_desktop_setup_env(secrets_dir)
+
     # Packaged installs should be safe before first-run setup is complete.
     os.environ.setdefault("GMAIL_AUTO_TODO_ENABLED", "false")
     os.environ.setdefault("GMAIL_AUTO_REPLY_ENABLED", "false")
     os.environ.setdefault("GMAIL_AUTO_DOC_ENABLED", "false")
+
+
+def load_desktop_setup_env(secrets_dir: Path) -> None:
+    """Load user-saved desktop setup values before packaged safety defaults."""
+    env_file = secrets_dir / "agent-analysis.env"
+    try:
+        lines = env_file.read_text(encoding="utf-8-sig").splitlines()
+    except OSError:
+        return
+
+    file_env_keys = {
+        "GMAIL_CLIENT_SECRET_FILE",
+        "GMAIL_TOKEN_FILE",
+        "GOOGLE_DRIVE_CLIENT_SECRET_FILE",
+        "GOOGLE_DRIVE_TOKEN_FILE",
+    }
+    for line in lines:
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#") or "=" not in stripped:
+            continue
+        key, raw_value = stripped.split("=", 1)
+        key = key.strip()
+        if not key or key in os.environ:
+            continue
+        value = parse_env_value(raw_value.strip())
+        if key in file_env_keys:
+            path = Path(os.path.expandvars(os.path.expanduser(value)))
+            if not path.is_absolute():
+                value = str((secrets_dir / path).resolve())
+        os.environ[key] = value
+
+
+def parse_env_value(value: str) -> str:
+    """Parse the env format written by the desktop setup page."""
+    if len(value) >= 2 and value[0] == value[-1] == '"':
+        try:
+            parsed = json.loads(value)
+        except json.JSONDecodeError:
+            return value[1:-1]
+        return str(parsed)
+    if len(value) >= 2 and value[0] == value[-1] == "'":
+        return value[1:-1]
+    return value
 
 
 def bundled_redis_binary(resource_root: Path) -> Path | None:

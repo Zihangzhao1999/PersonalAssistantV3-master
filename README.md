@@ -91,6 +91,47 @@ and `node_modules/` are not included in the installer. macOS distribution should
 be signed and notarized with an Apple Developer ID before sharing outside a
 development machine.
 
+### Desktop Auto Update
+
+The packaged desktop app uses `electron-updater` with a generic HTTPS update
+feed. The default feed is configured in `desktop/electron-builder.yml` and
+`desktop/main.cjs`:
+
+```text
+https://skylar-updates-prod.oss-us-west-1.aliyuncs.com/skylar/releases/latest/
+```
+
+The default production feed currently uses the OSS bucket domain above. If you
+want to test another feed or later switch to the CNAME endpoint, set
+`SKYLAR_UPDATE_URL` before starting the packaged app.
+The Dashboard shows an `Update` control in the Electron desktop app. It checks
+for updates on startup and when the user clicks the button, prompts before
+downloading, then restarts through `quitAndInstall()` after the update is ready.
+For a console-by-console Alibaba Cloud setup guide, see
+[docs/alicloud-oss-update-checklist.md](</D:/CodexWorkSpace/agent-analysis/docs/alicloud-oss-update-checklist.md>).
+
+For Windows releases, upload these files from `desktop/release/` to the same OSS
+directory:
+
+- `Skylar-<version>-Setup.exe`
+- `Skylar-<version>-Setup.exe.blockmap`
+- `latest.yml`
+
+For macOS releases, build on macOS and upload:
+
+- `Skylar-<version>.dmg`
+- `Skylar-<version>.dmg.blockmap`
+- `latest-mac.yml`
+
+macOS auto update should be used only with signed and notarized builds. User
+data remains in the Electron user data directory, so installing an update
+replaces application code but keeps Setup configuration, Google tokens, SQLite
+databases, and logs.
+The optional CNAME endpoint
+`https://skylar-updates-prod.us-west-1.thepacificwzh.com/skylar/releases/latest/`
+can be used later through `SKYLAR_UPDATE_URL`, but it is not the current code
+default.
+
 ## Configuration
 
 The project uses repo-local secrets by default.

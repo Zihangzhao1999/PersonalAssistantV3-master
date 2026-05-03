@@ -1,5 +1,8 @@
 appId: com.skylar.desktop
 productName: Skylar
+publish:
+  provider: generic
+  url: https://skylar-updates-prod.oss-us-west-1.aliyuncs.com/skylar/releases/latest/
 directories:
   output: release
 files:
