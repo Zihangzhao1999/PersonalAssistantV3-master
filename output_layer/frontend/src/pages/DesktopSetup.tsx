@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Alert, Button, Card, Col, Form, Input, Row, Space, Switch, Tag, Typography, message } from "antd";
+import { Alert, Button, Card, Col, Form, Input, Row, Select, Space, Switch, Tag, Typography, message } from "antd";
 import {
   DesktopSetupFieldStatus,
   DesktopSetupSchemaPayload,
@@ -231,6 +231,18 @@ function FieldInput({ field }: { field: DesktopSetupFieldStatus }) {
     return (
       <Form.Item name={field.key} label={`${field.label}${field.required ? " *" : ""}`} rules={rules}>
         <Input type="number" min={1} placeholder={field.label} />
+      </Form.Item>
+    );
+  }
+  if (field.kind === "select") {
+    const currentValue = String(field.value || "");
+    const options = [...(field.options || [])];
+    if (currentValue && !options.some((option) => option.value === currentValue)) {
+      options.unshift({ label: `Current value: ${currentValue}`, value: currentValue });
+    }
+    return (
+      <Form.Item name={field.key} label={`${field.label}${field.required ? " *" : ""}`} rules={rules}>
+        <Select showSearch optionFilterProp="label" options={options} placeholder={field.label} />
       </Form.Item>
     );
   }

@@ -69,11 +69,14 @@ class DesktopSetupStoreTests(unittest.TestCase):
             "GMAIL_AUTO_TODO_ASANA_PROJECT_NAME",
             "ASANA_REQUEST_TIMEOUT_SECONDS",
             "DASHSCOPE_API_KEY",
+            "DASHSCOPE_MODEL",
             "GOOGLE_DRIVE_FOLDER_NAME",
             "GMAIL_QUERY",
             "GMAIL_AUTO_TODO_QUERY",
             "GMAIL_AUTO_REPLY_QUERY",
             "GMAIL_AUTO_DOC_QUERY",
+            "EXECUTIVE_MEMORY_GMAIL_QUERY",
+            "EXECUTIVE_MEMORY_GMAIL_MAX_RESULTS",
             "RSS_FEED_URLS",
             "RSS_REQUEST_TIMEOUT_SECONDS",
         }
@@ -87,7 +90,49 @@ class DesktopSetupStoreTests(unittest.TestCase):
         self.assertEqual(field_by_key["RSS_FEED_URLS"]["kind"], "textarea")
         self.assertEqual(field_by_key["ASANA_REQUEST_TIMEOUT_SECONDS"]["value"], "30")
         self.assertEqual(field_by_key["RSS_REQUEST_TIMEOUT_SECONDS"]["value"], "15")
-        self.assertEqual(field_by_key["GMAIL_QUERY"]["value"], "in:inbox category:primary")
+        self.assertEqual(field_by_key["GMAIL_QUERY"]["kind"], "select")
+        self.assertEqual(field_by_key["GMAIL_QUERY"]["value"], "in:inbox category:primary is:unread")
+        self.assertEqual(
+            field_by_key["GMAIL_QUERY"]["options"],
+            [
+                {"label": "in:inbox category:primary is:unread", "value": "in:inbox category:primary is:unread"},
+                {"label": "in:inbox is:unread", "value": "in:inbox is:unread"},
+            ],
+        )
+        for key in ("GMAIL_AUTO_TODO_QUERY", "GMAIL_AUTO_REPLY_QUERY", "GMAIL_AUTO_DOC_QUERY"):
+            self.assertEqual(field_by_key[key]["kind"], "select")
+            self.assertEqual(field_by_key[key]["options"], field_by_key["GMAIL_QUERY"]["options"])
+        self.assertEqual(field_by_key["DASHSCOPE_API_KEY"]["label"], "LLM API Key")
+        self.assertEqual(field_by_key["DASHSCOPE_MODEL"]["label"], "LLM Model")
+        self.assertEqual(field_by_key["DASHSCOPE_MODEL"]["kind"], "select")
+        self.assertEqual(field_by_key["DASHSCOPE_MODEL"]["value"], "qwen-plus")
+        self.assertEqual(
+            field_by_key["DASHSCOPE_MODEL"]["options"],
+            [
+                {"label": "qwen-plus", "value": "qwen-plus"},
+                {"label": "qwen-turbo", "value": "qwen-turbo"},
+                {"label": "qwen-max", "value": "qwen-max"},
+            ],
+        )
+        self.assertEqual(field_by_key["EXECUTIVE_MEMORY_GMAIL_QUERY"]["kind"], "select")
+        self.assertEqual(field_by_key["EXECUTIVE_MEMORY_GMAIL_QUERY"]["value"], "in:inbox category:primary")
+        self.assertEqual(
+            field_by_key["EXECUTIVE_MEMORY_GMAIL_QUERY"]["options"],
+            [
+                {"label": "in:inbox category:primary", "value": "in:inbox category:primary"},
+                {"label": "in:inbox", "value": "in:inbox"},
+            ],
+        )
+        self.assertEqual(field_by_key["EXECUTIVE_MEMORY_GMAIL_MAX_RESULTS"]["kind"], "number")
+        self.assertEqual(field_by_key["EXECUTIVE_MEMORY_GMAIL_MAX_RESULTS"]["value"], "100")
+
+    def test_save_config_writes_dashscope_model(self):
+        with patch.dict(os.environ, {}, clear=True):
+            store = DesktopSetupStore(self.temp_dir)
+            status = store.save_config({"DASHSCOPE_MODEL": "qwen-max"})
+
+        self.assertIn("DASHSCOPE_MODEL=qwen-max", store.env_file.read_text(encoding="utf-8"))
+        self.assertEqual(status["fields"]["DASHSCOPE_MODEL"]["value"], "qwen-max")
 
     def test_save_config_preserves_multiline_rss_urls_and_triggers_refresh(self):
         rss_urls = "https://example.com/feed.xml\nhttps://example.org/rss"

@@ -189,7 +189,11 @@ export type DesktopSetupFieldStatus = {
   module: string;
   required: boolean;
   secret: boolean;
-  kind: "text" | "password" | "boolean" | "number" | "textarea" | string;
+  kind: "text" | "password" | "boolean" | "number" | "textarea" | "select" | string;
+  options?: Array<{
+    label: string;
+    value: string;
+  }>;
   source: "environment" | "local_config" | "default" | "missing" | string;
   configured: boolean;
   value: string;

@@ -21,6 +21,22 @@ REQUIRED_GOOGLE_SCOPES = (
     "https://www.googleapis.com/auth/drive.file",
 )
 
+GMAIL_UNREAD_QUERY_OPTIONS = (
+    {"label": "in:inbox category:primary is:unread", "value": "in:inbox category:primary is:unread"},
+    {"label": "in:inbox is:unread", "value": "in:inbox is:unread"},
+)
+
+EXECUTIVE_MEMORY_GMAIL_QUERY_OPTIONS = (
+    {"label": "in:inbox category:primary", "value": "in:inbox category:primary"},
+    {"label": "in:inbox", "value": "in:inbox"},
+)
+
+DASHSCOPE_MODEL_OPTIONS = (
+    {"label": "qwen-plus", "value": "qwen-plus"},
+    {"label": "qwen-turbo", "value": "qwen-turbo"},
+    {"label": "qwen-max", "value": "qwen-max"},
+)
+
 DESKTOP_SETUP_FIELDS = (
     {
         "key": "ASANA_ACCESS_TOKEN",
@@ -48,11 +64,20 @@ DESKTOP_SETUP_FIELDS = (
     },
     {
         "key": "DASHSCOPE_API_KEY",
-        "label": "DashScope API key",
+        "label": "LLM API Key",
         "module": "llm",
         "required": True,
         "secret": True,
         "kind": "password",
+    },
+    {
+        "key": "DASHSCOPE_MODEL",
+        "label": "LLM Model",
+        "module": "llm",
+        "required": False,
+        "secret": False,
+        "kind": "select",
+        "options": list(DASHSCOPE_MODEL_OPTIONS),
     },
     {
         "key": "GOOGLE_DRIVE_FOLDER_NAME",
@@ -68,7 +93,25 @@ DESKTOP_SETUP_FIELDS = (
         "module": "google",
         "required": False,
         "secret": False,
-        "kind": "text",
+        "kind": "select",
+        "options": list(GMAIL_UNREAD_QUERY_OPTIONS),
+    },
+    {
+        "key": "EXECUTIVE_MEMORY_GMAIL_QUERY",
+        "label": "Executive Memory Gmail query",
+        "module": "google",
+        "required": False,
+        "secret": False,
+        "kind": "select",
+        "options": list(EXECUTIVE_MEMORY_GMAIL_QUERY_OPTIONS),
+    },
+    {
+        "key": "EXECUTIVE_MEMORY_GMAIL_MAX_RESULTS",
+        "label": "Executive Memory Gmail max results",
+        "module": "google",
+        "required": False,
+        "secret": False,
+        "kind": "number",
     },
     {
         "key": "GMAIL_AUTO_TODO_QUERY",
@@ -76,7 +119,8 @@ DESKTOP_SETUP_FIELDS = (
         "module": "automation",
         "required": False,
         "secret": False,
-        "kind": "text",
+        "kind": "select",
+        "options": list(GMAIL_UNREAD_QUERY_OPTIONS),
     },
     {
         "key": "GMAIL_AUTO_REPLY_QUERY",
@@ -84,7 +128,8 @@ DESKTOP_SETUP_FIELDS = (
         "module": "automation",
         "required": False,
         "secret": False,
-        "kind": "text",
+        "kind": "select",
+        "options": list(GMAIL_UNREAD_QUERY_OPTIONS),
     },
     {
         "key": "GMAIL_AUTO_DOC_QUERY",
@@ -92,7 +137,8 @@ DESKTOP_SETUP_FIELDS = (
         "module": "automation",
         "required": False,
         "secret": False,
-        "kind": "text",
+        "kind": "select",
+        "options": list(GMAIL_UNREAD_QUERY_OPTIONS),
     },
     {
         "key": "RSS_FEED_URLS",
@@ -141,11 +187,13 @@ DEFAULT_ENV_VALUES = {
     "GMAIL_TOKEN_FILE": "gmail/token.json",
     "GOOGLE_DRIVE_CLIENT_SECRET_FILE": "gmail/credentials.json",
     "GOOGLE_DRIVE_TOKEN_FILE": "gmail/token.json",
-    "GMAIL_QUERY": "in:inbox category:primary",
+    "GMAIL_QUERY": "in:inbox category:primary is:unread",
     "GMAIL_AUTO_TODO_QUERY": "in:inbox category:primary is:unread",
     "GMAIL_AUTO_REPLY_QUERY": "in:inbox category:primary is:unread",
     "GMAIL_AUTO_DOC_QUERY": "in:inbox category:primary is:unread",
     "EXECUTIVE_MEMORY_GMAIL_QUERY": "in:inbox category:primary",
+    "EXECUTIVE_MEMORY_GMAIL_MAX_RESULTS": "100",
+    "DASHSCOPE_MODEL": "qwen-plus",
     "ASANA_REQUEST_TIMEOUT_SECONDS": "30",
     "RSS_FEED_URLS": "",
     "RSS_REQUEST_TIMEOUT_SECONDS": "15",
