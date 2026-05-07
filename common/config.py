@@ -125,11 +125,10 @@ class QwenSettings:
     api_key: str | None
     model: str
     timeout_seconds: int
-    enabled: bool
 
     @property
     def is_enabled(self) -> bool:
-        return self.enabled and bool(self.api_key)
+        return bool(self.api_key) and bool(self.model)
 
 
 @dataclass(frozen=True)
@@ -364,7 +363,6 @@ def load_qwen_settings() -> QwenSettings:
         api_key=os.getenv("DASHSCOPE_API_KEY"),
         model=os.getenv("DASHSCOPE_MODEL", "qwen-plus"),
         timeout_seconds=_env_int("DASHSCOPE_TIMEOUT_SECONDS", 30),
-        enabled=_env_bool("ENABLE_QWEN", True),
     )
 
 

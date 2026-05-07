@@ -183,7 +183,6 @@ def load_standard_env_defaults() -> None:
     os.environ.setdefault("OUTPUT_REDIS_URL", os.environ["REDIS_URL"])
     os.environ.setdefault("MEMORY_API_URL", "http://127.0.0.1:8000")
     if os.getenv("DASHSCOPE_API_KEY"):
-        os.environ.setdefault("ENABLE_QWEN", "true")
         os.environ.setdefault("DASHSCOPE_MODEL", "qwen-plus")
 
 

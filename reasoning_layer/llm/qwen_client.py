@@ -29,7 +29,7 @@ class QwenClient:
         )
 
     def is_enabled(self) -> bool:
-        return self.enabled and bool(self.api_key)
+        return self.enabled and bool(self.api_key) and bool(self.model)
 
     def chat(self, messages: list[dict[str, str]]) -> str:
         if not self.is_enabled():

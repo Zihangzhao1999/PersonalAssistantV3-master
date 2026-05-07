@@ -91,6 +91,9 @@ and `node_modules/` are not included in the installer. macOS distribution should
 be signed and notarized with an Apple Developer ID before sharing outside a
 development machine.
 
+For a Chinese first-run configuration guide for non-developer desktop users, see
+[docs/new-user-setup-guide.md](docs/new-user-setup-guide.md).
+
 ### Desktop Auto Update
 
 The packaged desktop app uses `electron-updater` with a generic HTTPS update

@@ -36,7 +36,6 @@ class SyncManagerTests(unittest.TestCase):
             "INPUT_REDIS_URL": os.getenv("INPUT_REDIS_URL"),
             "OUTPUT_REDIS_URL": os.getenv("OUTPUT_REDIS_URL"),
             "MEMORY_API_URL": os.getenv("MEMORY_API_URL"),
-            "ENABLE_QWEN": os.getenv("ENABLE_QWEN"),
             "DASHSCOPE_MODEL": os.getenv("DASHSCOPE_MODEL"),
         }
 

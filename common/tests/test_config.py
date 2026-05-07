@@ -10,10 +10,35 @@ from common.config import (
     load_gmail_auto_todo_asana_settings,
     load_gmail_auto_todo_settings,
     load_gmail_settings,
+    load_qwen_settings,
 )
 
 
 class GmailQueryConfigTests(unittest.TestCase):
+    def test_qwen_settings_enable_when_api_key_and_model_are_available(self):
+        with patch.dict(
+            os.environ,
+            {
+                "DASHSCOPE_API_KEY": "dashscope-key",
+                "DASHSCOPE_MODEL": "qwen-max",
+                "ENABLE_QWEN": "false",
+            },
+            clear=True,
+        ):
+            settings = load_qwen_settings()
+
+        self.assertTrue(settings.is_enabled)
+        self.assertEqual(settings.model, "qwen-max")
+
+    def test_qwen_settings_disable_without_api_key_or_model(self):
+        with patch.dict(os.environ, {"DASHSCOPE_MODEL": "qwen-plus"}, clear=True):
+            no_key_settings = load_qwen_settings()
+        with patch.dict(os.environ, {"DASHSCOPE_API_KEY": "dashscope-key", "DASHSCOPE_MODEL": ""}, clear=True):
+            no_model_settings = load_qwen_settings()
+
+        self.assertFalse(no_key_settings.is_enabled)
+        self.assertFalse(no_model_settings.is_enabled)
+
     def test_gmail_settings_default_to_primary_inbox(self):
         with patch.dict(os.environ, {}, clear=True):
             settings = load_gmail_settings()

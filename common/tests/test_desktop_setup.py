@@ -143,10 +143,10 @@ class DesktopSetupStoreTests(unittest.TestCase):
         ) as refresh_pipeline:
             store = DesktopSetupStore(self.temp_dir)
             status = store.save_config({"RSS_FEED_URLS": rss_urls}, refresh=True)
+            fields = {field["key"]: field for field in store.schema()["fields"]}
 
         env_text = store.env_file.read_text(encoding="utf-8")
         self.assertIn('RSS_FEED_URLS="https://example.com/feed.xml\\nhttps://example.org/rss"', env_text)
-        fields = {field["key"]: field for field in store.schema()["fields"]}
         self.assertEqual(fields["RSS_FEED_URLS"]["value"], rss_urls)
         self.assertEqual(status["refresh_result"]["status"], "completed")
         refresh_pipeline.assert_called_once()
