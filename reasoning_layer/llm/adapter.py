@@ -292,6 +292,45 @@ class LLMAdapter:
         ]
         return self.client.chat(messages)
 
+    def generate_executive_memory_summary(self, executive: dict) -> dict:
+        sources = executive.get("sources") or []
+        source_text = "\n".join(
+            (
+                f"- Gmail message {source.get('gmailMessageId', 'unknown')} "
+                f"at {source.get('observedAt', 'unknown')}: {source.get('snippet', '')}"
+            )
+            for source in sources[:8]
+        ) or "- No Gmail source snippets are stored yet."
+        group_text = ", ".join(group.get("name", "") for group in executive.get("groups", []) if group.get("name")) or "Ungrouped"
+        messages = [
+            {
+                "role": "system",
+                "content": (
+                    "You summarize relationship memory for one contact. "
+                    "Use only the provided Gmail snippets, saved notes, and explicit metadata. "
+                    "WeChat is not connected yet; mention it only as unavailable/reserved if relevant. "
+                    "Return strict JSON with keys summary and source_types. "
+                    "source_types must be a list of strings."
+                ).strip(),
+            },
+            {
+                "role": "user",
+                "content": (
+                    f"Name: {executive.get('name', '')}\n"
+                    f"Email: {executive.get('email', '')}\n"
+                    f"Company: {executive.get('company', '')}\n"
+                    f"Domain: {executive.get('domain', '')}\n"
+                    f"Groups: {group_text}\n"
+                    f"Last seen: {executive.get('lastSeenAt', '')}\n"
+                    f"Saved notes: {executive.get('notes', '')}\n\n"
+                    f"Gmail snippets:\n{source_text}"
+                ),
+            },
+        ]
+        payload = self._chat_json(messages, required_string_fields=["summary"], list_fields=["source_types"])
+        payload["model"] = self.client.model
+        return payload
+
     def _chat_json(self, messages: list[dict[str, str]], required_string_fields: list[str] | None = None, list_fields: list[str] | None = None) -> dict:
         raw = self.client.chat(messages)
         payload = self._parse_json_payload(raw)

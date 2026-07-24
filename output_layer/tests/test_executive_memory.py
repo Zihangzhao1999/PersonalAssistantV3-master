@@ -337,6 +337,43 @@ class ExecutiveMemoryTests(unittest.TestCase):
         self.assertEqual(summary["members_added"], 0)
         self.assertEqual([(group["name"], group["group_type"], group["member_count"]) for group in groups], [("acme.com", "manual", 0)])
 
+    def test_weekly_summary_uses_gmail_sources_and_reuses_fresh_record(self):
+        self.store.sync_gmail_records(
+            "user-a",
+            [self._record("msg-1", "Alice Chen <alice@acme.com>", "Planning the launch and partner follow-up.")],
+        )
+        executive = self.store.list_executives("user-a")["executives"][0]
+        self.store.update_executive("user-a", executive["id"], {"notes": "Prefers weekly relationship updates."})
+
+        first = self.store.list_weekly_summaries("user-a")
+        second = self.store.list_weekly_summaries("user-a")
+
+        self.assertEqual(first["generated"], 1)
+        self.assertEqual(second["generated"], 0)
+        self.assertEqual(second["reused"], 1)
+        self.assertIn("Planning the launch", first["summaries"][0]["summary"])
+        self.assertIn("Prefers weekly relationship updates", first["summaries"][0]["summary"])
+        self.assertIn("wechat_reserved", first["summaries"][0]["sourceTypes"])
+
+    def test_weekly_summary_uses_llm_generator_when_available(self):
+        self.store.sync_gmail_records(
+            "user-a",
+            [self._record("msg-1", "Alice Chen <alice@acme.com>", "Planning the launch.")],
+        )
+
+        result = self.store.list_weekly_summaries(
+            "user-a",
+            summary_generator=lambda executive: {
+                "summary": f"LLM summary for {executive['email']}",
+                "source_types": ["gmail", "wechat_reserved"],
+                "model": "qwen-plus",
+            },
+        )
+
+        self.assertEqual(result["summaries"][0]["summary"], "LLM summary for alice@acme.com")
+        self.assertEqual(result["summaries"][0]["model"], "qwen-plus")
+        self.assertEqual(result["summaries"][0]["sourceTypes"], ["gmail", "wechat_reserved"])
+
     def test_executive_group_api_returns_400_for_duplicate_create_and_rename(self):
         collector = OutputCollectorService(store=OutputStore(base_dir=self.runtime_dir / "output-api-duplicates"))
         server = ThreadingHTTPServer(("127.0.0.1", 0), create_handler(collector))

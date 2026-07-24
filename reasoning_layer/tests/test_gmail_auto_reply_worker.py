@@ -93,6 +93,7 @@ class GmailAutoReplyWorkerTests(unittest.TestCase):
         self.assertEqual(draft["sender_email"], "alice@example.com")
         self.assertEqual(draft["original_subject"], "Partnership follow up")
         self.assertTrue(draft["subject"].startswith("Re:"))
+        self.assertEqual(draft["source_details"], "Can you share the latest proposal details?")
 
     def test_process_once_skips_no_reply_senders(self):
         record = dict(SAMPLE_GMAIL_RECORD)
@@ -145,6 +146,30 @@ class GmailAutoReplyWorkerTests(unittest.TestCase):
         draft = bus.messages[0][1]["drafts"][0]
         self.assertEqual(draft["subject"], "Re: Thanks for the update")
         self.assertIn("Thank you for the update", draft["body"])
+
+    def test_run_forever_keeps_worker_alive_after_cycle_failure(self):
+        bus = RecordingBus()
+        worker = GmailAutoReplyWorker(
+            settings=self.settings,
+            gmail_settings=self.gmail_settings,
+            gmail_connector=GmailConnector(messages=[]),
+            llm_adapter=DisabledLLMAdapter(),
+            bus=bus,
+            sleep_fn=lambda _seconds: None,
+        )
+        calls = {"count": 0}
+
+        def flaky_process_once():
+            calls["count"] += 1
+            if calls["count"] == 1:
+                raise RuntimeError("transient gmail oauth failure")
+            return {"fetched": 0, "generated": 0, "skipped": 0, "published": 0}
+
+        worker.process_once = flaky_process_once
+
+        worker.run_forever(max_iterations=2)
+
+        self.assertEqual(calls["count"], 2)
 
 
 if __name__ == "__main__":

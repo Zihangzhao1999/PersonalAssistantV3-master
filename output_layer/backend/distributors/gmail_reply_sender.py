@@ -64,3 +64,8 @@ class GmailReplySender:
         except Exception as exc:
             updated["last_error"] = f"Reply sent but failed to mark original email as read: {exc}"
         return updated
+
+    def delete_source_message(self, draft: dict) -> dict:
+        """Move the original Gmail message to Trash for a reviewed local reply draft."""
+        provider = self.provider_factory()
+        return provider.trash_message(str(draft.get("gmail_message_id", "")).strip())

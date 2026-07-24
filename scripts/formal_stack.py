@@ -52,10 +52,10 @@ PYTHON_UTF8_ENV = {
 }
 
 if os.name == "nt":
-    DETACHED_PROCESS = 0x00000008
+    CREATE_NO_WINDOW = 0x08000000
     CREATE_NEW_PROCESS_GROUP = 0x00000200
 else:
-    DETACHED_PROCESS = 0
+    CREATE_NO_WINDOW = 0
     CREATE_NEW_PROCESS_GROUP = 0
 
 
@@ -70,6 +70,18 @@ class ManagedProcess:
     port: int | None = None
     health_url: str | None = None
     command_patterns: tuple[str, ...] = ()
+
+
+def windows_hidden_subprocess_kwargs() -> dict:
+    if os.name != "nt":
+        return {}
+    startupinfo = subprocess.STARTUPINFO()
+    startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+    startupinfo.wShowWindow = 0
+    return {
+        "creationflags": CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP,
+        "startupinfo": startupinfo,
+    }
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -693,6 +705,7 @@ def assert_python_module(python: str, module_name: str) -> None:
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         check=False,
+        **windows_hidden_subprocess_kwargs(),
     )
     if result.returncode != 0:
         raise RuntimeError(
@@ -776,7 +789,7 @@ def start_process(process: ManagedProcess, env: dict[str, str]) -> None:
             "close_fds": True,
         }
         if os.name == "nt":
-            kwargs["creationflags"] = CREATE_NEW_PROCESS_GROUP | DETACHED_PROCESS
+            kwargs.update(windows_hidden_subprocess_kwargs())
         else:
             kwargs["start_new_session"] = True
         popen = subprocess.Popen(process.argv, **kwargs)
@@ -965,6 +978,7 @@ def get_process_command_line(pid: int) -> str | None:
             ["powershell.exe", "-NoProfile", "-Command", command],
             capture_output=True,
             check=False,
+            **windows_hidden_subprocess_kwargs(),
         )
         if result.returncode != 0:
             return None
@@ -1060,6 +1074,7 @@ def run_oneshot(name: str, argv: list[str], env: dict[str, str]) -> None:
             stderr=stderr_handle,
             stdin=subprocess.DEVNULL,
             check=False,
+            **windows_hidden_subprocess_kwargs(),
         )
     if result.returncode != 0:
         raise RuntimeError(f"{name} failed. Check logs:\n  {out_log}\n  {err_log}")
@@ -1132,6 +1147,7 @@ def pids_listening_on_port(port: int) -> list[int]:
             ["netstat", "-ano", "-p", "tcp"],
             capture_output=True,
             check=False,
+            **windows_hidden_subprocess_kwargs(),
         )
         if result.returncode != 0:
             return []
@@ -1172,6 +1188,7 @@ def find_pids_by_patterns(patterns: Iterable[str]) -> list[int]:
             ["powershell.exe", "-NoProfile", "-Command", command],
             capture_output=True,
             check=False,
+            **windows_hidden_subprocess_kwargs(),
         )
         if result.returncode != 0:
             return []
@@ -1207,6 +1224,7 @@ def terminate_pid(pid: int) -> None:
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             check=False,
+            **windows_hidden_subprocess_kwargs(),
         )
         return
 
@@ -1248,6 +1266,7 @@ def pid_exists(pid: int) -> bool:
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             check=False,
+            **windows_hidden_subprocess_kwargs(),
         )
         return result.returncode == 0
     try:

@@ -154,10 +154,17 @@ class GmailConnector(BaseConnector):
         return raw.decode("utf-8", errors="ignore")
 
     def _strip_html(self, value: str) -> str:
-        text = re.sub(r"(?is)<(script|style).*?>.*?</\1>", " ", value)
-        text = re.sub(r"(?s)<[^>]+>", " ", text)
+        text = re.sub(r"(?is)<(script|style).*?>.*?</\1>", "\n", value)
+        text = re.sub(r"(?i)<br\s*/?>", "\n", text)
+        text = re.sub(r"(?i)</(p|div|li|tr|h[1-6])\s*>", "\n", text)
+        text = re.sub(r"(?i)<(p|div|li|tr|h[1-6])\b[^>]*>", "", text)
+        text = re.sub(r"(?i)</?(ul|ol|table|thead|tbody|tfoot)\b[^>]*>", "\n", text)
+        text = re.sub(r"(?s)<[^>]+>", "", text)
         text = html.unescape(text)
-        text = re.sub(r"\s+", " ", text)
+        text = text.replace("\xa0", " ")
+        text = text.replace("\r\n", "\n").replace("\r", "\n")
+        text = re.sub(r"[ \t\f\v]*\n[ \t\f\v]*", "\n", text)
+        text = re.sub(r"\n{3,}", "\n\n", text)
         return sanitize_text(text).strip()
 
     def _resolve_timestamp(self, header_date: str | None, internal_date: str | None) -> str:
@@ -383,3 +390,14 @@ class GmailAPIProvider:
             )
         except Exception as exc:
             raise ConnectorError(f"failed to mark gmail message as read {message_id}: {exc}") from exc
+
+    def trash_message(self, message_id: str) -> dict[str, Any]:
+        try:
+            return (
+                self.service.users()
+                .messages()
+                .trash(userId="me", id=message_id)
+                .execute()
+            )
+        except Exception as exc:
+            raise ConnectorError(f"failed to trash gmail message {message_id}: {exc}") from exc

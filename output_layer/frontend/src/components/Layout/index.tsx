@@ -53,7 +53,7 @@ const PAGE_META: Record<string, { eyebrow: string; title: string; description: s
   },
   "executive-memory": {
     eyebrow: "Relationship intelligence",
-    title: "Gmail contacts memory",
+    title: "Contact Memory",
     description: "Extract replyable Gmail contacts, enrich executive context when detected, and preserve manual relationship decisions.",
   },
   briefings: {

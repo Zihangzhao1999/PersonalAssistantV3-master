@@ -7,6 +7,11 @@ import subprocess
 import sys
 from pathlib import Path
 
+if os.name == "nt":
+    CREATE_NO_WINDOW = 0x08000000
+else:
+    CREATE_NO_WINDOW = 0
+
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Skylar desktop runtime supervisor.")
@@ -122,12 +127,19 @@ def bundled_redis_binary(resource_root: Path) -> Path | None:
 
 def validate_bundled_redis(redis_bin: Path) -> None:
     """Fail fast if the packaged Redis binary is a broken shim."""
+    kwargs = {}
+    if os.name == "nt":
+        startupinfo = subprocess.STARTUPINFO()
+        startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+        startupinfo.wShowWindow = 0
+        kwargs = {"creationflags": CREATE_NO_WINDOW, "startupinfo": startupinfo}
     result = subprocess.run(
         [str(redis_bin), "--version"],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
         check=False,
+        **kwargs,
     )
     output = f"{result.stdout}\n{result.stderr}".strip()
     if result.returncode != 0 or "Cannot find file" in output:

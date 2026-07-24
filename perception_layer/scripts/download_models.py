@@ -4,6 +4,7 @@ import argparse
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import sys
 import urllib.request
@@ -27,6 +28,19 @@ from common.utils import ensure_directory
 
 
 FASTTEXT_URL = "https://dl.fbaipublicfiles.com/fasttext/supervised-models/lid.176.bin"
+PYTORCH_ONLY_SENTENCE_TRANSFORMER_ALLOW_PATTERNS = [
+    "pytorch_model.bin",
+    "config.json",
+    "tokenizer.json",
+    "tokenizer_config.json",
+    "vocab.txt",
+    "modules.json",
+    "sentence_bert_config.json",
+    "special_tokens_map.json",
+    "config_sentence_transformers.json",
+    "1_Pooling/config.json",
+]
+PYTORCH_ONLY_SENTENCE_TRANSFORMER_ALLOWED_FILES = set(PYTORCH_ONLY_SENTENCE_TRANSFORMER_ALLOW_PATTERNS)
 SPACY_MODEL_WHEELS = {
     "en_core_web_sm": "https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.7.1/en_core_web_sm-3.7.1-py3-none-any.whl",
     "zh_core_web_sm": "https://github.com/explosion/spacy-models/releases/download/zh_core_web_sm-3.7.0/zh_core_web_sm-3.7.0-py3-none-any.whl",
@@ -154,7 +168,10 @@ def _warm_sentence_transformer_cache(model_name: str, cache_dir: str) -> tuple[b
             repo_id=f"sentence-transformers/{model_name}",
             local_dir=str(local_model_dir),
             local_dir_use_symlinks=False,
+            allow_patterns=PYTORCH_ONLY_SENTENCE_TRANSFORMER_ALLOW_PATTERNS,
         )
+        SentenceTransformer(str(local_model_dir), local_files_only=True)
+        _prune_sentence_transformer_cache(local_model_dir)
         SentenceTransformer(str(local_model_dir), local_files_only=True)
         return True, None
     except Exception as exc:
@@ -163,6 +180,42 @@ def _warm_sentence_transformer_cache(model_name: str, cache_dir: str) -> tuple[b
 
 def _local_sentence_transformer_dir(model_name: str, cache_dir: str) -> Path:
     return ensure_directory(Path(cache_dir) / model_name.replace("/", "--"))
+
+
+def _allowed_sentence_transformer_directories() -> set[str]:
+    directories = {""}
+    for relpath in PYTORCH_ONLY_SENTENCE_TRANSFORMER_ALLOWED_FILES:
+        parent = Path(relpath).parent
+        while str(parent) not in {"", "."}:
+            directories.add(parent.as_posix())
+            parent = parent.parent
+    return directories
+
+
+def _relative_posix(path: Path, root: Path) -> str:
+    return path.relative_to(root).as_posix()
+
+
+def _prune_sentence_transformer_cache(local_model_dir: Path) -> dict:
+    """Keep only the PyTorch SentenceTransformer runtime files."""
+    if not local_model_dir.exists():
+        return {"removed_count": 0, "removed_paths": []}
+
+    allowed_directories = _allowed_sentence_transformer_directories()
+    removed_paths: list[str] = []
+
+    for item in sorted(local_model_dir.rglob("*"), key=lambda path: len(path.relative_to(local_model_dir).parts), reverse=True):
+        relpath = _relative_posix(item, local_model_dir)
+        if item.is_file():
+            if relpath not in PYTORCH_ONLY_SENTENCE_TRANSFORMER_ALLOWED_FILES:
+                item.unlink()
+                removed_paths.append(relpath)
+            continue
+        if item.is_dir() and relpath not in allowed_directories:
+            shutil.rmtree(item, ignore_errors=False)
+            removed_paths.append(relpath + "/")
+
+    return {"removed_count": len(removed_paths), "removed_paths": sorted(removed_paths)}
 
 
 def _component(required: bool, ready: bool, prepared_this_run: bool = False, error: str | None = None, **extra) -> dict:
@@ -243,6 +296,7 @@ def prepare_models(
     download_fasttext: bool = False,
     install_spacy: bool = False,
     warm_embedding: bool = False,
+    prune_embedding: bool = False,
     ensure: bool = False,
 ) -> dict:
     settings = load_perception_layer_settings()
@@ -252,12 +306,14 @@ def prepare_models(
         "spacy": False,
         "sentence_transformer": False,
     }
+    embedding_prune_result = {"removed_count": 0, "removed_paths": []}
     component_errors: dict[str, str] = {}
 
     if ensure:
         download_fasttext = True
         install_spacy = True
         warm_embedding = True
+        prune_embedding = True
 
     if download_fasttext and not fasttext_path.exists():
         try:
@@ -281,11 +337,21 @@ def prepare_models(
         if not warmed and error:
             component_errors["sentence_transformer"] = error
 
+    if (warm_embedding or prune_embedding) and _sentence_transformer_ready(settings.embedding_model_name, settings.embedding_cache_dir):
+        local_model_dir = _local_sentence_transformer_dir(settings.embedding_model_name, settings.embedding_cache_dir)
+        try:
+            embedding_prune_result = _prune_sentence_transformer_cache(local_model_dir)
+        except Exception as exc:
+            component_errors["sentence_transformer"] = str(exc)
+
     status = model_status()
     for key, prepared in prepared_this_run.items():
         status[key]["prepared_this_run"] = prepared and status[key]["ready"]
         if not status[key]["ready"] and component_errors.get(key):
             status[key]["error"] = component_errors[key]
+    status["sentence_transformer"]["pruned_this_run"] = embedding_prune_result["removed_count"] > 0
+    status["sentence_transformer"]["pruned_paths"] = embedding_prune_result["removed_paths"]
+    status["sentence_transformer"]["pytorch_only_files"] = PYTORCH_ONLY_SENTENCE_TRANSFORMER_ALLOW_PATTERNS
     return _finalize_status(status)
 
 
@@ -300,10 +366,11 @@ def main() -> None:
     parser.add_argument("--download-fasttext", action="store_true", help="Download lid.176.bin if missing.")
     parser.add_argument("--install-spacy", action="store_true", help="Install missing spaCy models.")
     parser.add_argument("--warm-embedding", action="store_true", help="Warm the sentence-transformers model cache.")
+    parser.add_argument("--prune-embedding", action="store_true", help="Remove non-PyTorch sentence-transformer artifacts from the local model cache.")
     parser.add_argument("--json", action="store_true", help="Print machine-readable JSON output.")
     args = parser.parse_args()
 
-    if args.check or not any((args.ensure, args.download_fasttext, args.install_spacy, args.warm_embedding)):
+    if args.check or not any((args.ensure, args.download_fasttext, args.install_spacy, args.warm_embedding, args.prune_embedding)):
         payload = model_status()
         print(json.dumps(payload, ensure_ascii=False, indent=2))
         return
@@ -312,6 +379,7 @@ def main() -> None:
         download_fasttext=args.download_fasttext,
         install_spacy=args.install_spacy,
         warm_embedding=args.warm_embedding,
+        prune_embedding=args.prune_embedding,
         ensure=args.ensure,
     )
     print(json.dumps(payload, ensure_ascii=False, indent=2))

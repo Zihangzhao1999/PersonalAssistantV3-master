@@ -1,25 +1,21 @@
 import React from "react";
 import { Alert, Button, Card, Empty, Input, Space, Tag, Typography, message } from "antd";
-import { formatApiError, getMailReplies, MailReplyDraft, MailReplyPayload, saveMailReply, sendMailReply } from "../services/api";
+import {
+  deleteMailReply,
+  formatApiError,
+  getMailReplies,
+  MailReplyDraft,
+  MailReplyPayload,
+  saveMailReply,
+  saveMailReplySenderToMemory,
+  sendMailReply,
+} from "../services/api";
 
 type EditorState = {
   subject: string;
   body: string;
   dirty: boolean;
 };
-
-function statusColor(status: string) {
-  if (status === "edited") {
-    return "processing";
-  }
-  if (status === "send_failed") {
-    return "error";
-  }
-  if (status === "sent") {
-    return "success";
-  }
-  return "default";
-}
 
 export default function MailReply({ refreshToken }: { refreshToken: number }) {
   const [payload, setPayload] = React.useState<MailReplyPayload | null>(null);
@@ -28,6 +24,8 @@ export default function MailReply({ refreshToken }: { refreshToken: number }) {
   const [editors, setEditors] = React.useState<Record<string, EditorState>>({});
   const [savingIds, setSavingIds] = React.useState<Record<string, boolean>>({});
   const [sendingIds, setSendingIds] = React.useState<Record<string, boolean>>({});
+  const [deletingIds, setDeletingIds] = React.useState<Record<string, boolean>>({});
+  const [memoryIds, setMemoryIds] = React.useState<Record<string, boolean>>({});
 
   const loadReplies = React.useCallback(async () => {
     setLoading(true);
@@ -78,7 +76,7 @@ export default function MailReply({ refreshToken }: { refreshToken: number }) {
     setSavingIds((previous) => ({ ...previous, [draft.draft_id]: true }));
     try {
       const response = await saveMailReply(draft.draft_id, editor?.subject ?? draft.subject, editor?.body ?? draft.body);
-      const updatedDraft = response.draft as MailReplyDraft;
+      const updatedDraft = { ...draft, ...(response.draft as MailReplyDraft) };
       setPayload((previous) =>
         previous
           ? {
@@ -113,6 +111,40 @@ export default function MailReply({ refreshToken }: { refreshToken: number }) {
       await loadReplies();
     } finally {
       setSendingIds((previous) => ({ ...previous, [draft.draft_id]: false }));
+    }
+  };
+
+  const onDelete = async (draft: MailReplyDraft) => {
+    setDeletingIds((previous) => ({ ...previous, [draft.draft_id]: true }));
+    try {
+      await deleteMailReply(draft.draft_id);
+      message.success("Gmail message moved to Trash.");
+      await loadReplies();
+    } catch (requestError) {
+      message.error(formatApiError(requestError, "Unable to delete the Gmail message."));
+      await loadReplies();
+    } finally {
+      setDeletingIds((previous) => ({ ...previous, [draft.draft_id]: false }));
+    }
+  };
+
+  const onToMemory = async (draft: MailReplyDraft) => {
+    setMemoryIds((previous) => ({ ...previous, [draft.draft_id]: true }));
+    try {
+      const response = await saveMailReplySenderToMemory(draft.draft_id);
+      const updatedDraft = { ...draft, ...(response.draft as MailReplyDraft) };
+      setPayload((previous) =>
+        previous
+          ? {
+              drafts: previous.drafts.map((item) => (item.draft_id === draft.draft_id ? updatedDraft : item)),
+            }
+          : { drafts: [updatedDraft] }
+      );
+      message.success("Sender saved to Executive Memory.");
+    } catch (requestError) {
+      message.error(formatApiError(requestError, "Unable to save the sender to Executive Memory."));
+    } finally {
+      setMemoryIds((previous) => ({ ...previous, [draft.draft_id]: false }));
     }
   };
 
@@ -156,6 +188,8 @@ export default function MailReply({ refreshToken }: { refreshToken: number }) {
             body: draft.body,
             dirty: false,
           };
+          const isUnknownSender = draft.sender_in_memory === false;
+          const sourceDetails = draft.source_details || draft.source_excerpt || "";
           return (
             <Card
               key={draft.draft_id}
@@ -163,7 +197,7 @@ export default function MailReply({ refreshToken }: { refreshToken: number }) {
               title={
                 <Space size={10} wrap>
                   <Typography.Text strong>{draft.sender_name || draft.sender_email}</Typography.Text>
-                  <Tag color={statusColor(draft.status)}>{draft.status}</Tag>
+                  {isUnknownSender ? <Tag color="warning">Unknown</Tag> : null}
                 </Space>
               }
               extra={<Typography.Text type="secondary">{draft.updated_at || draft.generated_at}</Typography.Text>}
@@ -174,8 +208,8 @@ export default function MailReply({ refreshToken }: { refreshToken: number }) {
                   <div>{draft.original_subject || "(no subject)"}</div>
                 </div>
                 <div>
-                  <Typography.Text type="secondary">Excerpt</Typography.Text>
-                  <div>{draft.source_excerpt || "No preview available."}</div>
+                  <Typography.Text type="secondary">Details</Typography.Text>
+                  <div style={{ whiteSpace: "break-spaces" }}>{sourceDetails || "No original email body available."}</div>
                 </div>
                 <div>
                   <Typography.Text type="secondary">Reply subject</Typography.Text>
@@ -209,6 +243,22 @@ export default function MailReply({ refreshToken }: { refreshToken: number }) {
                   >
                     Confirm send
                   </Button>
+                  <Button
+                    danger
+                    onClick={() => void onDelete(draft)}
+                    loading={Boolean(deletingIds[draft.draft_id])}
+                  >
+                    Delete
+                  </Button>
+                  {isUnknownSender ? (
+                    <Button
+                      onClick={() => void onToMemory(draft)}
+                      loading={Boolean(memoryIds[draft.draft_id])}
+                      disabled={!draft.sender_email}
+                    >
+                      To Memory
+                    </Button>
+                  ) : null}
                 </Space>
               </Space>
             </Card>

@@ -303,6 +303,20 @@ async function createWindow() {
   await mainWindow.loadURL(FRONTEND_URL);
 }
 
+const singleInstanceLock = app.requestSingleInstanceLock();
+if (!singleInstanceLock) {
+  app.quit();
+} else {
+  app.on("second-instance", () => {
+    if (mainWindow) {
+      if (mainWindow.isMinimized()) {
+        mainWindow.restore();
+      }
+      mainWindow.focus();
+    }
+  });
+}
+
 app.whenReady().then(async () => {
   setUpdaterState({
     supported: app.isPackaged,

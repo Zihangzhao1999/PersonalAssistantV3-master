@@ -347,6 +347,31 @@ class GmailAutoTodoWorkerTests(unittest.TestCase):
         self.assertEqual(record["asana_task_gid"], "asana-existing-dup-1")
         self.assertEqual(record["classification"], "important_customer_requirement")
 
+    def test_run_forever_keeps_worker_alive_after_cycle_failure(self):
+        worker = GmailAutoTodoWorker(
+            settings=self.settings,
+            gmail_settings=self.gmail_settings,
+            asana_settings=self.asana_settings,
+            gmail_connector=GmailConnector(messages=[]),
+            asana_publisher=RecordingAsanaPublisher(),
+            llm_adapter=DisabledLLMAdapter(),
+            store=self._store(),
+            sleep_fn=lambda _seconds: None,
+        )
+        calls = {"count": 0}
+
+        def flaky_process_once():
+            calls["count"] += 1
+            if calls["count"] == 1:
+                raise RuntimeError("transient asana api failure")
+            return {"fetched": 0, "skipped": 0, "created": 0, "ignored": 0, "failed": 0}
+
+        worker.process_once = flaky_process_once
+
+        worker.run_forever(max_iterations=2)
+
+        self.assertEqual(calls["count"], 2)
+
     def test_worker_requires_project_name_instead_of_falling_back_to_default_asana_project_gid(self):
         with patch.dict(
             os.environ,

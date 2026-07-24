@@ -5,6 +5,7 @@ import re
 import sqlite3
 from contextlib import closing
 from dataclasses import asdict, dataclass
+from datetime import datetime, timedelta
 from email.utils import parseaddr
 from pathlib import Path
 from typing import Any, Callable, TypeVar
@@ -222,6 +223,20 @@ class ExecutiveMemoryStore:
                     created_at TEXT NOT NULL,
                     UNIQUE(user_id, executive_id, gmail_message_id, rule)
                 );
+
+                CREATE TABLE IF NOT EXISTS executive_summaries (
+                    id TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL,
+                    executive_id TEXT NOT NULL,
+                    summary TEXT NOT NULL DEFAULT '',
+                    source_types_json TEXT NOT NULL DEFAULT '[]',
+                    model TEXT NOT NULL DEFAULT 'fallback',
+                    generated_at TEXT NOT NULL,
+                    next_refresh_at TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    UNIQUE(user_id, executive_id)
+                );
                 """
             )
             self._migrate_executive_groups_manual_uniqueness(connection)
@@ -334,12 +349,87 @@ class ExecutiveMemoryStore:
 
         return self._with_schema_retry(_query)
 
+    def find_executive_by_email(self, user_id: str, email: str) -> dict[str, Any] | None:
+        normalized = _normalize_email(email)
+        if not normalized:
+            return None
+        with closing(self._connect()) as connection:
+            cursor = connection.cursor()
+            cursor.execute(
+                """
+                SELECT * FROM executives
+                WHERE user_id = ? AND lower(email) = ? AND hidden = 0
+                LIMIT 1
+                """,
+                (user_id, normalized),
+            )
+            row = cursor.fetchone()
+            if row is None:
+                return None
+            return self._executive_payload(connection, dict(row))
+
+    def save_manual_contact_from_mail_reply(self, user_id: str, draft: dict[str, Any]) -> dict[str, Any]:
+        email = _normalize_email(str(draft.get("sender_email", "")))
+        if not email:
+            raise ValueError("Mail reply sender email is required.")
+        name = sanitize_text(draft.get("sender_name", "")).strip() or _name_from_email(email)
+        domain = _domain_from_email(email)
+        body = sanitize_text(draft.get("source_details") or draft.get("source_excerpt") or draft.get("body") or "").strip()
+        candidate = ExecutiveCandidate(
+            name=name,
+            email=email,
+            title="",
+            company=_infer_company(domain, body),
+            domain=domain,
+            source="mail_reply",
+            gmail_message_id=sanitize_text(draft.get("gmail_message_id", "")).strip(),
+            confidence=_confidence(name, email, []),
+            matched_keywords=[],
+            rule="manual_mail_reply_sender",
+            source_excerpt=_source_excerpt(body or draft.get("original_subject", "")),
+            observed_at=sanitize_text(draft.get("updated_at") or draft.get("generated_at") or "").strip() or utc_now().isoformat(),
+        )
+        self._upsert_candidate(user_id, candidate, allow_machine=True)
+        executive = self.find_executive_by_email(user_id, email)
+        if executive is None:
+            raise RuntimeError(f"Executive contact was not saved for sender: {email}")
+        return executive
+
     def get_executive(self, user_id: str, executive_id: str) -> dict[str, Any]:
         with closing(self._connect()) as connection:
             row = self._get_executive_row(connection, user_id, executive_id)
             if row is None:
                 raise KeyError(f"Executive not found: {executive_id}")
             return self._executive_payload(connection, dict(row), include_sources=True)
+
+    def list_weekly_summaries(
+        self,
+        user_id: str,
+        *,
+        summary_generator: Callable[[dict[str, Any]], dict[str, Any] | str | None] | None = None,
+    ) -> dict[str, Any]:
+        """Return contact memory summaries, regenerating stale entries at most weekly."""
+
+        def _query() -> dict[str, Any]:
+            generated = 0
+            reused = 0
+            with closing(self._connect()) as connection:
+                rows = self._select_executives(connection, user_id)
+                summaries: list[dict[str, Any]] = []
+                for row in rows:
+                    executive = self._executive_payload(connection, dict(row), include_sources=True)
+                    existing = self._get_summary_row(connection, user_id, executive["id"])
+                    if existing is None or not _summary_is_fresh(existing["generated_at"]):
+                        summary = self._generate_weekly_summary(executive, summary_generator=summary_generator)
+                        existing = self._upsert_summary(connection, user_id, executive["id"], summary)
+                        generated += 1
+                    else:
+                        reused += 1
+                    summaries.append(self._summary_payload(executive, dict(existing)))
+                connection.commit()
+            return {"summaries": summaries, "generated": generated, "reused": reused}
+
+        return self._with_schema_retry(_query)
 
     def update_executive(self, user_id: str, executive_id: str, updates: dict[str, Any]) -> dict[str, Any]:
         allowed = {"name", "email", "title", "company", "domain", "notes"}
@@ -521,8 +611,8 @@ class ExecutiveMemoryStore:
                 )
             connection.commit()
 
-    def _upsert_candidate(self, user_id: str, candidate: ExecutiveCandidate) -> dict[str, bool]:
-        if _is_machine_sender(candidate.email):
+    def _upsert_candidate(self, user_id: str, candidate: ExecutiveCandidate, *, allow_machine: bool = False) -> dict[str, bool]:
+        if not allow_machine and _is_machine_sender(candidate.email):
             self._hide_contact_by_email(user_id, candidate.email)
             return {"created": False, "group_created": False, "member_added": False}
         identity_key = _identity_key(candidate)
@@ -872,6 +962,104 @@ class ExecutiveMemoryStore:
         )
         return cursor.fetchone()
 
+    def _get_summary_row(self, connection: sqlite3.Connection, user_id: str, executive_id: str) -> sqlite3.Row | None:
+        cursor = connection.cursor()
+        cursor.execute(
+            """
+            SELECT * FROM executive_summaries
+            WHERE user_id = ? AND executive_id = ?
+            """,
+            (user_id, executive_id),
+        )
+        return cursor.fetchone()
+
+    def _generate_weekly_summary(
+        self,
+        executive: dict[str, Any],
+        *,
+        summary_generator: Callable[[dict[str, Any]], dict[str, Any] | str | None] | None = None,
+    ) -> dict[str, Any]:
+        if summary_generator is not None:
+            try:
+                generated = summary_generator(executive)
+                if isinstance(generated, dict) and sanitize_text(generated.get("summary", "")).strip():
+                    return {
+                        "summary": sanitize_text(generated.get("summary", "")).strip(),
+                        "source_types": _summary_source_types(generated.get("source_types") or ["gmail", "notes", "wechat_reserved"]),
+                        "model": sanitize_text(generated.get("model", "")).strip() or "llm",
+                    }
+                if isinstance(generated, str) and sanitize_text(generated).strip():
+                    return {
+                        "summary": sanitize_text(generated).strip(),
+                        "source_types": ["gmail", "notes", "wechat_reserved"],
+                        "model": "llm",
+                    }
+            except Exception:
+                # Summary generation must never break the relationship memory page.
+                pass
+        return {
+            "summary": _fallback_weekly_summary(executive),
+            "source_types": ["gmail", "notes", "wechat_reserved"],
+            "model": "fallback",
+        }
+
+    def _upsert_summary(
+        self,
+        connection: sqlite3.Connection,
+        user_id: str,
+        executive_id: str,
+        summary: dict[str, Any],
+    ) -> sqlite3.Row:
+        cursor = connection.cursor()
+        now_dt = utc_now()
+        now = now_dt.isoformat()
+        next_refresh = (now_dt + timedelta(days=7)).isoformat()
+        summary_id = stable_event_id("execsum", f"{user_id}:{executive_id}")
+        cursor.execute(
+            """
+            INSERT INTO executive_summaries (
+                id, user_id, executive_id, summary, source_types_json, model,
+                generated_at, next_refresh_at, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(user_id, executive_id) DO UPDATE SET
+                summary = excluded.summary,
+                source_types_json = excluded.source_types_json,
+                model = excluded.model,
+                generated_at = excluded.generated_at,
+                next_refresh_at = excluded.next_refresh_at,
+                updated_at = excluded.updated_at
+            """,
+            (
+                summary_id,
+                user_id,
+                executive_id,
+                sanitize_text(summary.get("summary", "")).strip(),
+                json.dumps(_summary_source_types(summary.get("source_types") or []), ensure_ascii=False),
+                sanitize_text(summary.get("model", "")).strip() or "fallback",
+                now,
+                next_refresh,
+                now,
+                now,
+            ),
+        )
+        row = self._get_summary_row(connection, user_id, executive_id)
+        if row is None:  # pragma: no cover - SQLite conflict safety
+            raise RuntimeError(f"Executive summary was not saved: {executive_id}")
+        return row
+
+    def _summary_payload(self, executive: dict[str, Any], row: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "id": row["id"],
+            "executiveId": executive["id"],
+            "name": executive.get("name", ""),
+            "email": executive.get("email", ""),
+            "summary": row["summary"],
+            "sourceTypes": json.loads(row["source_types_json"] or "[]"),
+            "model": row["model"],
+            "generatedAt": row["generated_at"],
+            "nextRefreshAt": row["next_refresh_at"],
+        }
+
     def _get_group_row(self, connection: sqlite3.Connection, user_id: str, group_id: str) -> sqlite3.Row | None:
         cursor = connection.cursor()
         cursor.execute(
@@ -1004,6 +1192,64 @@ def _machine_sender_sql_exclusions(column: str) -> list[str]:
         f"{lowered} NOT LIKE 'postmaster@%'",
         f"{lowered} NOT LIKE '%mailer-daemon%'",
     ]
+
+
+def _summary_is_fresh(generated_at: str) -> bool:
+    generated = _parse_iso_datetime(generated_at)
+    if generated is None:
+        return False
+    return utc_now() - generated < timedelta(days=7)
+
+
+def _parse_iso_datetime(value: str) -> datetime | None:
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def _summary_source_types(values: Any) -> list[str]:
+    if not isinstance(values, list):
+        return []
+    normalized: list[str] = []
+    for value in values:
+        text = sanitize_text(value).strip()
+        if text and text not in normalized:
+            normalized.append(text)
+    return normalized
+
+
+def _fallback_weekly_summary(executive: dict[str, Any]) -> str:
+    name = sanitize_text(executive.get("name", "")).strip() or "(unknown contact)"
+    email = sanitize_text(executive.get("email", "")).strip() or "no saved email"
+    company_context = sanitize_text(executive.get("company", "") or executive.get("domain", "")).strip()
+    groups = executive.get("groups") or []
+    group_names = ", ".join(sanitize_text(group.get("name", "")).strip() for group in groups if group.get("name")) or "Ungrouped"
+    notes = sanitize_text(executive.get("notes", "")).strip()
+    sources = executive.get("sources") or []
+    snippets = [
+        sanitize_text(source.get("snippet", "")).strip()
+        for source in sources[:5]
+        if sanitize_text(source.get("snippet", "")).strip()
+    ]
+    latest_signal = sanitize_text(executive.get("lastSeenAt", "")).strip()
+    parts = [
+        f"{name} ({email}) is currently tracked in {group_names}.",
+    ]
+    if company_context:
+        parts.append(f"Company/domain context: {company_context}.")
+    if latest_signal:
+        parts.append(f"Latest Gmail signal: {latest_signal}.")
+    if snippets:
+        parts.append("Recent Gmail context: " + " / ".join(snippets[:3]))
+    else:
+        parts.append("Recent Gmail context: no stored source snippets yet.")
+    if notes:
+        parts.append(f"Saved notes: {notes}")
+    parts.append("WeChat context: reserved; no WeChat conversation source is connected yet.")
+    return "\n".join(parts)
 
 
 def _extract_body_line_candidates(record: dict[str, Any], body: str) -> list[ExecutiveCandidate]:

@@ -338,6 +338,44 @@ class ConnectorTests(unittest.TestCase):
                 token_file="missing-token.json",
             ).fetch_records()
 
+    def test_gmail_connector_preserves_readable_html_body_line_breaks(self):
+        html_only_payload = {
+            "id": "gmail-html-format-001",
+            "threadId": "thread-html-format-001",
+            "payload": {
+                "headers": [
+                    {"name": "From", "value": "events@example.com"},
+                    {"name": "Subject", "value": "Team lunch"},
+                ],
+                "mimeType": "text/html",
+                "body": {
+                    "data": encode_gmail_body(
+                        "<div>Hey Team,</div>"
+                        "<div>Please join me in welcoming Alex.</div>"
+                        "<div><br></div>"
+                        "<div>Time: Friday, 12:00 PM - 1:30 PM</div>"
+                        "<div>Location:&nbsp;&nbsp;Cafe</div>"
+                    )
+                },
+            },
+        }
+        connector = GmailConnector(
+            provider=FakeGmailAPIProvider(
+                message_refs=[{"id": "gmail-html-format-001"}],
+                messages={"gmail-html-format-001": html_only_payload},
+            )
+        )
+
+        records = connector.fetch_records()
+
+        self.assertEqual(
+            records[0]["body"],
+            "Hey Team,\n"
+            "Please join me in welcoming Alex.\n\n"
+            "Time: Friday, 12:00 PM - 1:30 PM\n"
+            "Location:  Cafe",
+        )
+
     def test_gmail_connector_surfaces_provider_auth_errors_and_empty_results(self):
         empty_connector = GmailConnector(provider=FakeGmailAPIProvider(message_refs=[]))
         self.assertEqual(empty_connector.fetch_records(), [])

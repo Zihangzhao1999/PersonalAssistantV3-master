@@ -60,12 +60,15 @@ export type MailReplyDraft = {
   subject: string;
   body: string;
   source_excerpt: string;
+  source_details?: string;
   status: "pending_review" | "edited" | "send_failed" | "sent" | string;
   edited_by_user: boolean;
   generated_at: string;
   updated_at: string;
   sent_at?: string;
   last_error?: string | null;
+  sender_in_memory?: boolean;
+  memory_contact_id?: string | null;
 };
 
 export type MailReplyPayload = {
@@ -154,6 +157,24 @@ export type ExecutiveSyncResult = {
   groups_created: number;
   members_added: number;
   errors: string[];
+};
+
+export type ExecutiveSummary = {
+  id: string;
+  executiveId: string;
+  name: string;
+  email: string;
+  summary: string;
+  sourceTypes: string[];
+  model: string;
+  generatedAt: string;
+  nextRefreshAt: string;
+};
+
+export type ExecutiveSummaryPayload = {
+  summaries: ExecutiveSummary[];
+  generated: number;
+  reused: number;
 };
 
 export type NotificationPayload = {
@@ -403,6 +424,20 @@ export function sendMailReply(draftId: string) {
   });
 }
 
+export function deleteMailReply(draftId: string) {
+  return requestJson<any>("/api/mail-replies/delete", {
+    method: "POST",
+    body: JSON.stringify({ draft_id: draftId })
+  });
+}
+
+export function saveMailReplySenderToMemory(draftId: string) {
+  return requestJson<any>("/api/mail-replies/to-memory", {
+    method: "POST",
+    body: JSON.stringify({ draft_id: draftId })
+  });
+}
+
 export function getDocDrafts() {
   return requestJson<DocDraftPayload>("/api/doc-drafts");
 }
@@ -437,6 +472,10 @@ export function getExecutives(params: { search?: string; groupId?: string } = {}
   }
   const suffix = query.toString() ? `?${query.toString()}` : "";
   return requestJson<ExecutivePayload>(`/api/executives${suffix}`);
+}
+
+export function getExecutiveSummaries() {
+  return requestJson<ExecutiveSummaryPayload>("/api/executive-summaries");
 }
 
 export function updateExecutive(executiveId: string, payload: Partial<Pick<Executive, "name" | "email" | "title" | "company" | "domain" | "notes">>) {

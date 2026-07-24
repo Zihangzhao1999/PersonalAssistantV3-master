@@ -51,9 +51,21 @@ class GmailAutoReplyWorker:
         summary["published"] = 1
         return summary
 
-    def run_forever(self) -> None:
+    def run_forever(self, *, max_iterations: int | None = None) -> None:
+        iterations = 0
         while True:
-            self.process_once()
+            try:
+                summary = self.process_once()
+                print(
+                    "Gmail auto reply cycle completed: "
+                    f"fetched={summary['fetched']} generated={summary['generated']} "
+                    f"skipped={summary['skipped']} published={summary['published']}"
+                )
+            except Exception as exc:
+                print(f"Gmail auto reply cycle failed: {exc}")
+            iterations += 1
+            if max_iterations is not None and iterations >= max_iterations:
+                return
             self.sleep_fn(max(60, self.settings.interval_minutes * 60))
 
     def _is_replyable_sender(self, sender_email: str) -> bool:
@@ -77,6 +89,7 @@ class GmailAutoReplyWorker:
             subject=subject,
             body=body,
             source_excerpt=self._source_excerpt(record),
+            source_details=self._source_details(record),
             generated_at=now,
             updated_at=now,
         )
@@ -112,3 +125,7 @@ class GmailAutoReplyWorker:
             return ""
         excerpt = re.sub(r"\s+", " ", body)
         return excerpt[:400]
+
+    def _source_details(self, record: dict) -> str:
+        """Keep the readable Gmail body for operator review without summarizing it."""
+        return sanitize_text(record.get("body", "")).strip()

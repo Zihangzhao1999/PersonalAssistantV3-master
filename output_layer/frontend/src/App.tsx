@@ -25,7 +25,7 @@ const PAGE_TITLES: Record<string, string> = {
   tasks: "Task Operations",
   "mail-reply": "Mail Reply",
   "doc-drafts": "Document Drafts",
-  "executive-memory": "Executive Memory",
+  "executive-memory": "Contact Memory",
   briefings: "Executive Briefings",
   search: "Knowledge Q&A",
   settings: "Workspace Settings",

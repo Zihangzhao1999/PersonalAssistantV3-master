@@ -229,6 +229,17 @@ class FormalStackTests(unittest.TestCase):
 
         os_kill.assert_not_called()
 
+    def test_start_process_hides_windows_console_window(self):
+        with patch.object(formal_stack.os, "name", "nt"), patch.object(
+            formal_stack.subprocess, "Popen", return_value=SimpleNamespace(pid=4321)
+        ) as popen:
+            formal_stack.start_process(self.process, {})
+
+        kwargs = popen.call_args.kwargs
+        self.assertTrue(kwargs["creationflags"] & formal_stack.CREATE_NO_WINDOW)
+        self.assertTrue(kwargs["creationflags"] & formal_stack.CREATE_NEW_PROCESS_GROUP)
+        self.assertIsNotNone(kwargs["startupinfo"])
+
     def test_discover_python_prefers_py_bin_over_everything_else(self):
         explicit_python = self._temp_root / "custom-python"
         explicit_python.write_text("", encoding="utf-8")

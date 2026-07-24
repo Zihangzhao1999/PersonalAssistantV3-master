@@ -282,12 +282,15 @@ class GmailAutoTodoWorker:
     def run_forever(self, *, max_iterations: int | None = None) -> None:
         iterations = 0
         while True:
-            summary = self.process_once()
-            print(
-                "Gmail auto todo cycle completed: "
-                f"fetched={summary['fetched']} created={summary['created']} "
-                f"ignored={summary['ignored']} skipped={summary['skipped']} failed={summary['failed']}"
-            )
+            try:
+                summary = self.process_once()
+                print(
+                    "Gmail auto todo cycle completed: "
+                    f"fetched={summary['fetched']} created={summary['created']} "
+                    f"ignored={summary['ignored']} skipped={summary['skipped']} failed={summary['failed']}"
+                )
+            except Exception as exc:
+                print(f"Gmail auto todo cycle failed: {exc}")
             iterations += 1
             if max_iterations is not None and iterations >= max_iterations:
                 return

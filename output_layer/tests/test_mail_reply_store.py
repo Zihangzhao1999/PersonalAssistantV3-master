@@ -26,6 +26,7 @@ from output_layer.backend.store import OutputStore
 class FakeGmailReplySender:
     def __init__(self):
         self.calls: list[str] = []
+        self.deleted: list[str] = []
 
     def send(self, draft: dict) -> dict:
         self.calls.append(draft["draft_id"])
@@ -37,6 +38,10 @@ class FakeGmailReplySender:
             "delivery_mode": "gmail_reply_api",
             "gmail_sent_message_id": "gmail-sent-1",
         }
+
+    def delete_source_message(self, draft: dict) -> dict:
+        self.deleted.append(draft["gmail_message_id"])
+        return {"id": draft["gmail_message_id"], "labelIds": ["TRASH"]}
 
 
 class MailReplyStoreTests(unittest.TestCase):
@@ -60,6 +65,7 @@ class MailReplyStoreTests(unittest.TestCase):
             "subject": subject,
             "body": body,
             "source_excerpt": "Original email excerpt",
+            "source_details": "Original email excerpt\nFull original email body.",
             "status": "pending_review",
             "edited_by_user": False,
             "generated_at": "2026-04-09T00:00:00+00:00",
@@ -92,6 +98,32 @@ class MailReplyStoreTests(unittest.TestCase):
         self.assertEqual(sender.calls, ["send-me"])
         self.assertEqual(self.store.get_mail_replies()["drafts"], [])
         self.assertEqual(len(self.store.get_mail_replies(include_sent=True)["drafts"]), 1)
+
+    def test_mail_reply_sender_can_be_saved_to_executive_memory(self):
+        self.store.save_mail_replies({"drafts": [self._draft("memory")]})
+
+        initial = self.store.get_mail_replies(user_id="local")["drafts"][0]
+        self.assertFalse(initial["sender_in_memory"])
+        self.assertIsNone(initial["memory_contact_id"])
+
+        result = self.store.save_mail_reply_sender_to_memory("local", "memory")
+
+        self.assertEqual(result["executive"]["email"], "alice@example.com")
+        updated = self.store.get_mail_replies(user_id="local")["drafts"][0]
+        self.assertTrue(updated["sender_in_memory"])
+        self.assertEqual(updated["memory_contact_id"], result["executive"]["id"])
+
+    def test_delete_mail_reply_trashes_source_message_and_hides_draft(self):
+        sender = FakeGmailReplySender()
+        self.store.gmail_reply_sender = sender
+        self.store.save_mail_replies({"drafts": [self._draft("delete-me")]})
+
+        updated = self.store.delete_mail_reply("delete-me")
+
+        self.assertEqual(sender.deleted, ["message-delete-me"])
+        self.assertEqual(updated["status"], "deleted")
+        self.assertEqual(self.store.get_mail_replies()["drafts"], [])
+        self.assertEqual(self.store.get_mail_replies(include_sent=True)["drafts"][0]["status"], "deleted")
 
 
 if __name__ == "__main__":

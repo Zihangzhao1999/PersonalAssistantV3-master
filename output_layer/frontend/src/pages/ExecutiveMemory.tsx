@@ -22,10 +22,11 @@ import {
   deleteExecutiveGroup,
   Executive,
   ExecutiveGroupSummary,
+  ExecutiveSummary,
   formatApiError,
   getExecutiveGroups,
+  getExecutiveSummaries,
   getExecutives,
-  hideExecutive,
   removeExecutiveFromGroup,
   syncExecutivesFromGmail,
   updateExecutive,
@@ -37,16 +38,6 @@ type GroupFormState = {
   name: string;
   description: string;
 };
-
-function confidenceColor(confidence: number) {
-  if (confidence >= 0.8) {
-    return "green";
-  }
-  if (confidence >= 0.6) {
-    return "gold";
-  }
-  return "default";
-}
 
 function formatDate(value: string) {
   if (!value) {
@@ -60,12 +51,43 @@ function normalizeGroupName(value: string) {
   return value.trim().toLocaleLowerCase();
 }
 
+function buildGmailComposeUrl(email: string) {
+  return `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(email.trim())}`;
+}
+
+function buildSavedMemorySummary(executive: Executive, weeklySummary?: ExecutiveSummary) {
+  const groups = executive.groups.length
+    ? executive.groups.map((group) => group.name).join(", ")
+    : "Ungrouped";
+  const companyContext = executive.company || executive.domain || "No company/domain saved yet";
+  const notes = executive.notes?.trim() || "No manual notes saved yet.";
+
+  return [
+    `Contact: ${executive.name || "(unknown)"}`,
+    `Email: ${executive.email || "No email saved"}`,
+    `Company/domain: ${companyContext}`,
+    `Groups: ${groups}`,
+    `Last Gmail signal: ${formatDate(executive.lastSeenAt)}`,
+    "",
+    "Saved notes:",
+    notes,
+    "",
+    "Weekly summary:",
+    weeklySummary?.summary || "No weekly summary has been generated yet.",
+    "",
+    "WeChat memory: reserved for a future WeChat integration.",
+  ].join("\n");
+}
+
 export default function ExecutiveMemory({ refreshToken }: { refreshToken: number }) {
   const [executives, setExecutives] = React.useState<Executive[]>([]);
   const [groups, setGroups] = React.useState<ExecutiveGroupSummary[]>([]);
+  const [summaries, setSummaries] = React.useState<ExecutiveSummary[]>([]);
   const [loading, setLoading] = React.useState(true);
+  const [loadingSummaries, setLoadingSummaries] = React.useState(false);
   const [syncing, setSyncing] = React.useState(false);
   const [error, setError] = React.useState("");
+  const [summaryError, setSummaryError] = React.useState("");
   const [search, setSearch] = React.useState("");
   const [groupFilter, setGroupFilter] = React.useState<string | undefined>();
   const [notesExecutive, setNotesExecutive] = React.useState<Executive | null>(null);
@@ -74,6 +96,7 @@ export default function ExecutiveMemory({ refreshToken }: { refreshToken: number
   const [groupModalOpen, setGroupModalOpen] = React.useState(false);
   const [groupForm, setGroupForm] = React.useState<GroupFormState>({ name: "", description: "" });
   const [savingGroup, setSavingGroup] = React.useState(false);
+  const [memoryExecutive, setMemoryExecutive] = React.useState<Executive | null>(null);
 
   const loadData = React.useCallback(async () => {
     setLoading(true);
@@ -92,9 +115,27 @@ export default function ExecutiveMemory({ refreshToken }: { refreshToken: number
     }
   }, [groupFilter, search]);
 
+  const loadSummaries = React.useCallback(async () => {
+    setLoadingSummaries(true);
+    try {
+      const payload = await getExecutiveSummaries();
+      setSummaries(payload.summaries);
+      setSummaryError("");
+    } catch (requestError) {
+      setSummaryError(formatApiError(requestError, "Unable to load contact summaries."));
+    } finally {
+      setLoadingSummaries(false);
+    }
+  }, []);
+
   React.useEffect(() => {
     void loadData();
-  }, [loadData, refreshToken]);
+    void loadSummaries();
+  }, [loadData, loadSummaries, refreshToken]);
+
+  const summariesByExecutiveId = React.useMemo(() => {
+    return new Map(summaries.map((summary) => [summary.executiveId, summary]));
+  }, [summaries]);
 
   const onSync = async () => {
     setSyncing(true);
@@ -107,6 +148,7 @@ export default function ExecutiveMemory({ refreshToken }: { refreshToken: number
         message.warning(`Sync completed with ${result.errors.length} warning(s).`);
       }
       await loadData();
+      await loadSummaries();
     } catch (requestError) {
       message.error(formatApiError(requestError, "Unable to sync executives from Gmail."));
     } finally {
@@ -208,85 +250,38 @@ export default function ExecutiveMemory({ refreshToken }: { refreshToken: number
       render: (_: string, executive: Executive) => (
         <Space direction="vertical" size={0}>
           <Typography.Text strong>{executive.name || "(unknown)"}</Typography.Text>
-          <Typography.Text type="secondary">{executive.email || "No email"}</Typography.Text>
-        </Space>
-      ),
-    },
-    {
-      title: "Title",
-      dataIndex: "title",
-      key: "title",
-      render: (value: string) => value || "-",
-    },
-    {
-      title: "Company",
-      key: "company",
-      render: (_: string, executive: Executive) => executive.company || executive.domain || "-",
-    },
-    {
-      title: "Groups",
-      key: "groups",
-      render: (_: string, executive: Executive) => (
-        <Space wrap>
-          {executive.groups.length ? (
-            executive.groups.map((group) => (
-              <Tag key={group.id} color={group.group_type === "domain" ? "blue" : "purple"}>
-                {group.name}
-              </Tag>
-            ))
+          {executive.email ? (
+            <Typography.Text type="secondary">{executive.email}</Typography.Text>
           ) : (
-            <Typography.Text type="secondary">Ungrouped</Typography.Text>
+            <Typography.Text type="secondary">No email</Typography.Text>
           )}
         </Space>
       ),
     },
     {
-      title: "Confidence",
-      dataIndex: "confidence",
-      key: "confidence",
-      render: (value: number) => <Tag color={confidenceColor(value)}>{Math.round((value || 0) * 100)}%</Tag>,
-    },
-    {
-      title: "Last seen",
-      dataIndex: "lastSeenAt",
-      key: "lastSeenAt",
-      render: formatDate,
-    },
-    {
-      title: "Actions",
-      key: "actions",
+      title: "Groups",
+      key: "groups",
       render: (_: string, executive: Executive) => {
         const assignedGroupIds = new Set(executive.groups.map((group) => group.id));
         const availableGroups = groups.filter((group) => !assignedGroupIds.has(group.id));
         return (
-          <Space direction="vertical" size={8}>
+          <Space direction="vertical" size={8} style={{ width: "100%" }}>
             <Space wrap>
-              <Button size="small" onClick={() => openNotes(executive)}>
-                Notes
-              </Button>
-              <Popconfirm
-                title="Hide this executive?"
-                description="This removes the executive from the memory view without touching Gmail."
-                onConfirm={async () => {
-                  try {
-                    await hideExecutive(executive.id);
-                    message.success("Executive hidden.");
-                    await loadData();
-                  } catch (requestError) {
-                    message.error(formatApiError(requestError, "Unable to hide executive."));
-                  }
-                }}
-              >
-                <Button size="small" danger>
-                  Hide
-                </Button>
-              </Popconfirm>
+              {executive.groups.length ? (
+                executive.groups.map((group) => (
+                  <Tag key={group.id} color={group.group_type === "domain" ? "blue" : "purple"}>
+                    {group.name}
+                  </Tag>
+                ))
+              ) : (
+                <Typography.Text type="secondary">Ungrouped</Typography.Text>
+              )}
             </Space>
             {availableGroups.length ? (
               <Select
                 size="small"
-                placeholder="Add to group"
-                style={{ minWidth: 220 }}
+                placeholder="Add group"
+                style={{ minWidth: 180 }}
                 options={availableGroups.map((group) => ({
                   label: `${group.name} (${group.group_type})`,
                   value: group.id,
@@ -299,6 +294,45 @@ export default function ExecutiveMemory({ refreshToken }: { refreshToken: number
         );
       },
     },
+    {
+      title: "Gmail",
+      dataIndex: "email",
+      key: "email",
+      render: (value: string) => {
+        const email = (value || "").trim();
+        if (!email) {
+          return <Typography.Text type="secondary">No email</Typography.Text>;
+        }
+        return (
+          <Button
+            size="small"
+            href={buildGmailComposeUrl(email)}
+            target="_blank"
+            rel="noreferrer"
+          >
+            Send email
+          </Button>
+        );
+      },
+    },
+    {
+      title: "WeChat",
+      key: "wechat",
+      render: () => (
+        <Button size="small" disabled title="WeChat linking is reserved for a future integration.">
+          Link WeChat
+        </Button>
+      ),
+    },
+    {
+      title: "Detail",
+      key: "detail",
+      render: (_: string, executive: Executive) => (
+        <Button size="small" onClick={() => setMemoryExecutive(executive)}>
+          See Saved Memory with this person
+        </Button>
+      ),
+    },
   ];
 
   return (
@@ -307,7 +341,7 @@ export default function ExecutiveMemory({ refreshToken }: { refreshToken: number
         <div className="section-copy">
           <span className="section-label">Gmail-sourced relationship memory</span>
           <Typography.Title level={2} className="panel-title">
-            Gmail contacts & executive memory
+            Contacts & Executive Memory
           </Typography.Title>
           <Typography.Paragraph className="panel-subtitle">
             Extract replyable contacts from recent Primary Gmail, enrich executive titles when detected, auto-group by company domain, and keep manual relationship groups under your control. Default sync scans the latest 100 Primary emails and skips no-reply or notification senders.
@@ -316,7 +350,7 @@ export default function ExecutiveMemory({ refreshToken }: { refreshToken: number
         <Space wrap>
           <Button onClick={() => openGroupModal()}>Create group</Button>
           <Button type="primary" onClick={() => void onSync()} loading={syncing}>
-            Sync Gmail
+            Create Contact
           </Button>
         </Space>
       </div>
@@ -352,31 +386,27 @@ export default function ExecutiveMemory({ refreshToken }: { refreshToken: number
             columns={columns}
             dataSource={executives}
             pagination={{ pageSize: 8 }}
-            locale={{ emptyText: <Empty description="No Gmail contacts have been extracted yet. Click Sync Gmail to begin." /> }}
+            locale={{ emptyText: <Empty description="No Gmail contacts have been extracted yet. Click Create Contact to begin." /> }}
           />
         </Space>
       </Card>
 
-      <Card className="surface-panel" title="Groups">
-        {groups.length ? (
-          <Collapse
-            items={groups.map((group) => ({
-              key: group.id,
-              label: (
-                <Space wrap>
-                  <Typography.Text strong>{group.name}</Typography.Text>
-                  <Tag color={group.group_type === "domain" ? "blue" : "purple"}>{group.group_type}</Tag>
-                  <Typography.Text type="secondary">{group.member_count} member(s)</Typography.Text>
-                  {group.suppressed_member_count ? (
-                    <Tag color="orange">{group.suppressed_member_count} auto re-add blocked</Tag>
-                  ) : null}
-                </Space>
-              ),
-              children: (
-                <Space direction="vertical" size={12} style={{ width: "100%" }}>
-                  {group.description ? <Typography.Paragraph>{group.description}</Typography.Paragraph> : null}
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(360px, 1fr))", gap: 16 }}>
+        <Card className="surface-panel" title="Groups">
+          {groups.length ? (
+            <Collapse
+              items={groups.map((group) => ({
+                key: group.id,
+                label: (
                   <Space wrap>
-                    <Button size="small" onClick={() => openGroupModal(group)}>
+                    <Typography.Text strong>{group.name}</Typography.Text>
+                    <Button
+                      size="small"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        openGroupModal(group);
+                      }}
+                    >
                       Edit group
                     </Button>
                     <Popconfirm
@@ -392,36 +422,121 @@ export default function ExecutiveMemory({ refreshToken }: { refreshToken: number
                         }
                       }}
                     >
-                      <Button size="small" danger>
+                      <Button size="small" danger onClick={(event) => event.stopPropagation()}>
                         Delete group
                       </Button>
                     </Popconfirm>
+                    <Tag color={group.group_type === "domain" ? "blue" : "purple"}>{group.group_type}</Tag>
+                    <Typography.Text type="secondary">{group.member_count} member(s)</Typography.Text>
+                    {group.suppressed_member_count ? (
+                      <Tag color="orange">{group.suppressed_member_count} auto re-add blocked</Tag>
+                    ) : null}
                   </Space>
-                  {group.members.length ? (
+                ),
+                children: (
+                  <Space direction="vertical" size={12} style={{ width: "100%" }}>
+                    {group.members.length ? (
+                      <Space direction="vertical" size={8} style={{ width: "100%" }}>
+                        {group.members.map((member) => (
+                          <div key={member.id} className="inline-row">
+                            <Space size={12} wrap>
+                              <Typography.Text strong>{member.name || member.email || "(unknown)"}</Typography.Text>
+                              <Typography.Text type="secondary">{member.email || "No email"}</Typography.Text>
+                            </Space>
+                            <Button size="small" onClick={() => void removeFromGroup(group.id, member.id)}>
+                              Remove
+                            </Button>
+                          </div>
+                        ))}
+                      </Space>
+                    ) : (
+                      <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No members in this group." />
+                    )}
+                  </Space>
+                ),
+              }))}
+            />
+          ) : (
+            <Empty description="No groups yet. Domain groups appear after Gmail sync, or you can create a manual group." />
+          )}
+        </Card>
+
+        <Card className="surface-panel" title="Summary" loading={loadingSummaries}>
+          <Space direction="vertical" size={14} style={{ width: "100%" }}>
+            <Typography.Paragraph type="secondary" style={{ marginBottom: 0 }}>
+              Weekly contact memory summaries are generated from saved Gmail signals and notes. WeChat content is reserved for the future WeChat connector.
+            </Typography.Paragraph>
+            {summaryError ? <Alert type="warning" showIcon message="Summary unavailable" description={summaryError} /> : null}
+            {summaries.length ? (
+              <Space direction="vertical" size={12} style={{ width: "100%" }}>
+                {summaries.map((summary) => (
+                  <Card key={summary.id} size="small">
                     <Space direction="vertical" size={8} style={{ width: "100%" }}>
-                      {group.members.map((member) => (
-                        <div key={member.id} className="inline-row">
-                          <Space size={12} wrap>
-                            <Typography.Text strong>{member.name || member.email || "(unknown)"}</Typography.Text>
-                            <Typography.Text type="secondary">{member.email || "No email"}</Typography.Text>
-                          </Space>
-                          <Button size="small" onClick={() => void removeFromGroup(group.id, member.id)}>
-                            Remove
-                          </Button>
-                        </div>
-                      ))}
+                      <Space wrap>
+                        <Typography.Text strong>{summary.name || summary.email || "(unknown)"}</Typography.Text>
+                        <Tag>{summary.model}</Tag>
+                        {summary.sourceTypes.map((sourceType) => (
+                          <Tag key={sourceType} color={sourceType === "gmail" ? "green" : "default"}>
+                            {sourceType}
+                          </Tag>
+                        ))}
+                      </Space>
+                      <Typography.Paragraph style={{ whiteSpace: "pre-wrap", marginBottom: 0 }}>
+                        {summary.summary}
+                      </Typography.Paragraph>
+                      <Typography.Text type="secondary">
+                        Generated {formatDate(summary.generatedAt)} · Next weekly refresh {formatDate(summary.nextRefreshAt)}
+                      </Typography.Text>
                     </Space>
-                  ) : (
-                    <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No members in this group." />
-                  )}
-                </Space>
-              ),
-            }))}
-          />
-        ) : (
-          <Empty description="No groups yet. Domain groups appear after Gmail sync, or you can create a manual group." />
-        )}
-      </Card>
+                  </Card>
+                ))}
+              </Space>
+            ) : (
+              <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No contact summaries yet." />
+            )}
+          </Space>
+        </Card>
+      </div>
+
+      <Modal
+        title={
+          memoryExecutive
+            ? `Saved Memory with ${memoryExecutive.name || memoryExecutive.email || "this person"}`
+            : "Saved Memory"
+        }
+        open={Boolean(memoryExecutive)}
+        onCancel={() => setMemoryExecutive(null)}
+        footer={[
+          <Button
+            key="edit-notes"
+            onClick={() => {
+              if (memoryExecutive) {
+                openNotes(memoryExecutive);
+                setMemoryExecutive(null);
+              }
+            }}
+          >
+            Edit notes
+          </Button>,
+          <Button key="close" type="primary" onClick={() => setMemoryExecutive(null)}>
+            Close
+          </Button>,
+        ]}
+      >
+        {memoryExecutive ? (
+          <Space direction="vertical" size={12} style={{ width: "100%" }}>
+            <Alert
+              type="info"
+              showIcon
+              message="Gmail and WeChat memory summary"
+              description="This view reserves the interface for a future LLM summary from Gmail and WeChat. Current saved memory is shown below."
+            />
+            <Typography.Paragraph style={{ whiteSpace: "pre-wrap", marginBottom: 0 }}>
+              {buildSavedMemorySummary(memoryExecutive, summariesByExecutiveId.get(memoryExecutive.id))}
+            </Typography.Paragraph>
+          </Space>
+        ) : null}
+      </Modal>
 
       <Modal
         title={notesExecutive ? `Notes for ${notesExecutive.name || notesExecutive.email}` : "Executive notes"}

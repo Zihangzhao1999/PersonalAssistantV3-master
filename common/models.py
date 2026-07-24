@@ -237,6 +237,7 @@ class MailReplyDraft(SerializableDataclass):
     subject: str
     body: str
     source_excerpt: str
+    source_details: str = ""
     status: str = "pending_review"
     edited_by_user: bool = False
     generated_at: datetime = field(default_factory=utc_now)

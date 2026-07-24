@@ -78,6 +78,12 @@ copies `redis-server.exe` plus the required `msys-*.dll` files. If you previousl
 built with the shim, delete `desktop/runtime/redis` and `desktop/release`, then
 rerun the desktop build.
 
+Perception embeddings intentionally use the PyTorch runtime files for
+`all-MiniLM-L6-v2` only. The model preparation script downloads and keeps the
+minimal SentenceTransformer files needed by PyTorch, then prunes ONNX,
+OpenVINO, TensorFlow, Rust, Safetensors, and Hugging Face cache artifacts so
+desktop packages do not grow by hundreds of megabytes.
+
 Packaged runtime data is written to the user's app data directory, not the
 installation directory:
 

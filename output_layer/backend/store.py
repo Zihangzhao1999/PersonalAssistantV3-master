@@ -298,7 +298,7 @@ class OutputStore:
                 incoming_ids.add(draft_id)
                 preserved = existing_by_id.get(draft_id, {})
                 merged = dict(incoming)
-                if preserved.get("status") == "sent":
+                if preserved.get("status") in {"sent", "deleted"}:
                     merged = preserved
                 elif preserved.get("edited_by_user"):
                     merged = merged | {
@@ -323,7 +323,7 @@ class OutputStore:
             sent_history = [
                 draft
                 for draft in existing.get("drafts", [])
-                if draft.get("status") == "sent" and draft.get("draft_id") not in incoming_ids
+                if draft.get("status") in {"sent", "deleted"} and draft.get("draft_id") not in incoming_ids
             ]
             existing["drafts"] = sorted(
                 [*next_drafts, *sent_history],
@@ -351,6 +351,45 @@ class OutputStore:
                 drafts[index] = draft
                 self._save("mail_replies", payload)
                 return draft
+        raise KeyError(f"Mail reply draft not found: {draft_id}")
+
+    def save_mail_reply_sender_to_memory(self, user_id: str, draft_id: str) -> dict:
+        """Persist a draft sender as an Executive Memory contact."""
+        draft = self._get_mail_reply_draft(draft_id)
+        executive = self.executive_memory.save_manual_contact_from_mail_reply(user_id, draft)
+        return {
+            "executive": executive,
+            "draft": self._annotate_mail_reply_draft(draft, user_id),
+        }
+
+    def delete_mail_reply(self, draft_id: str) -> dict:
+        """Move the source Gmail message to Trash and hide the local reply draft."""
+        with self._io_lock:
+            payload = self._load("mail_replies", {"drafts": []})
+            drafts = payload.get("drafts", [])
+            for index, draft in enumerate(drafts):
+                if draft.get("draft_id") != draft_id:
+                    continue
+                if draft.get("status") == "sent":
+                    raise ValueError("Sent mail replies cannot be deleted from review.")
+                now = utc_now().isoformat()
+                updated = dict(draft)
+                try:
+                    response = self.gmail_reply_sender.delete_source_message(updated)
+                except Exception as exc:
+                    updated["status"] = "delete_failed"
+                    updated["last_error"] = f"{exc.__class__.__name__}: {exc}"
+                    updated["updated_at"] = now
+                else:
+                    updated["status"] = "deleted"
+                    updated["deleted_at"] = now
+                    updated["updated_at"] = now
+                    updated["last_error"] = None
+                    updated["gmail_deleted_message_id"] = str(response.get("id", updated.get("gmail_message_id", ""))).strip()
+                    updated["delivery_mode"] = "gmail_trash_api"
+                drafts[index] = updated
+                self._save("mail_replies", payload)
+                return updated
         raise KeyError(f"Mail reply draft not found: {draft_id}")
 
     def send_mail_reply(self, draft_id: str) -> dict:
@@ -429,13 +468,29 @@ class OutputStore:
         with self._io_lock:
             return self._load("drafts", {"drafts": []})
 
-    def get_mail_replies(self, include_sent: bool = False) -> dict:
+    def get_mail_replies(self, user_id: str = "local", include_sent: bool = False) -> dict:
         with self._io_lock:
             payload = self._load("mail_replies", {"drafts": []})
             drafts = payload.get("drafts", [])
             if not include_sent:
-                drafts = [draft for draft in drafts if draft.get("status") != "sent"]
-            return {"drafts": drafts}
+                drafts = [draft for draft in drafts if draft.get("status") not in {"sent", "deleted"}]
+            return {"drafts": [self._annotate_mail_reply_draft(draft, user_id) for draft in drafts]}
+
+    def _get_mail_reply_draft(self, draft_id: str) -> dict:
+        with self._io_lock:
+            payload = self._load("mail_replies", {"drafts": []})
+            for draft in payload.get("drafts", []):
+                if draft.get("draft_id") == draft_id:
+                    return dict(draft)
+        raise KeyError(f"Mail reply draft not found: {draft_id}")
+
+    def _annotate_mail_reply_draft(self, draft: dict, user_id: str) -> dict:
+        annotated = dict(draft)
+        annotated.setdefault("source_details", annotated.get("source_excerpt", ""))
+        executive = self.executive_memory.find_executive_by_email(user_id, str(annotated.get("sender_email", "")))
+        annotated["sender_in_memory"] = executive is not None
+        annotated["memory_contact_id"] = executive.get("id") if executive else None
+        return annotated
 
     def save_feedback(self, payload: dict) -> dict:
         """Persist feedback locally and publish it for downstream learning consumers."""
@@ -543,6 +598,18 @@ class OutputStore:
 
     def list_executives(self, user_id: str, *, search: str = "", group_id: str | None = None) -> dict:
         return self.executive_memory.list_executives(user_id, search=search, group_id=group_id)
+
+    def list_executive_summaries(self, user_id: str) -> dict:
+        summary_generator = None
+        try:
+            from reasoning_layer.llm.adapter import LLMAdapter
+
+            llm_adapter = LLMAdapter()
+            if llm_adapter.is_enabled():
+                summary_generator = llm_adapter.generate_executive_memory_summary
+        except Exception:
+            summary_generator = None
+        return self.executive_memory.list_weekly_summaries(user_id, summary_generator=summary_generator)
 
     def get_executive(self, user_id: str, executive_id: str) -> dict:
         return self.executive_memory.get_executive(user_id, executive_id)
