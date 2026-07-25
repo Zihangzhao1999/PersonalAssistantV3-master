@@ -74,8 +74,6 @@ function buildSavedMemorySummary(executive: Executive, weeklySummary?: Executive
     "",
     "Weekly summary:",
     weeklySummary?.summary || "No weekly summary has been generated yet.",
-    "",
-    "WeChat memory: reserved for a future WeChat integration.",
   ].join("\n");
 }
 
@@ -464,7 +462,7 @@ export default function ExecutiveMemory({ refreshToken }: { refreshToken: number
         <Card className="surface-panel" title="Summary" loading={loadingSummaries}>
           <Space direction="vertical" size={14} style={{ width: "100%" }}>
             <Typography.Paragraph type="secondary" style={{ marginBottom: 0 }}>
-              Weekly contact memory summaries are generated from saved Gmail signals and notes. WeChat content is reserved for the future WeChat connector.
+              Weekly contact memory summaries currently use Gmail email signals only.
             </Typography.Paragraph>
             {summaryError ? <Alert type="warning" showIcon message="Summary unavailable" description={summaryError} /> : null}
             {summaries.length ? (
@@ -528,8 +526,8 @@ export default function ExecutiveMemory({ refreshToken }: { refreshToken: number
             <Alert
               type="info"
               showIcon
-              message="Gmail and WeChat memory summary"
-              description="This view reserves the interface for a future LLM summary from Gmail and WeChat. Current saved memory is shown below."
+              message="Gmail memory summary"
+              description="This view summarizes saved Gmail signals for this contact. Manual notes remain available below for your own context."
             />
             <Typography.Paragraph style={{ whiteSpace: "pre-wrap", marginBottom: 0 }}>
               {buildSavedMemorySummary(memoryExecutive, summariesByExecutiveId.get(memoryExecutive.id))}

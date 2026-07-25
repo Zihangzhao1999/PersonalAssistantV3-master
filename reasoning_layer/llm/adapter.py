@@ -307,10 +307,9 @@ class LLMAdapter:
                 "role": "system",
                 "content": (
                     "You summarize relationship memory for one contact. "
-                    "Use only the provided Gmail snippets, saved notes, and explicit metadata. "
-                    "WeChat is not connected yet; mention it only as unavailable/reserved if relevant. "
+                    "Use only the provided Gmail snippets and explicit email metadata. "
                     "Return strict JSON with keys summary and source_types. "
-                    "source_types must be a list of strings."
+                    "source_types must be a list of strings and should only include gmail."
                 ).strip(),
             },
             {
@@ -322,7 +321,6 @@ class LLMAdapter:
                     f"Domain: {executive.get('domain', '')}\n"
                     f"Groups: {group_text}\n"
                     f"Last seen: {executive.get('lastSeenAt', '')}\n"
-                    f"Saved notes: {executive.get('notes', '')}\n\n"
                     f"Gmail snippets:\n{source_text}"
                 ),
             },

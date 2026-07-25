@@ -352,8 +352,9 @@ class ExecutiveMemoryTests(unittest.TestCase):
         self.assertEqual(second["generated"], 0)
         self.assertEqual(second["reused"], 1)
         self.assertIn("Planning the launch", first["summaries"][0]["summary"])
-        self.assertIn("Prefers weekly relationship updates", first["summaries"][0]["summary"])
-        self.assertIn("wechat_reserved", first["summaries"][0]["sourceTypes"])
+        self.assertNotIn("Prefers weekly relationship updates", first["summaries"][0]["summary"])
+        self.assertEqual(first["summaries"][0]["sourceTypes"], ["gmail"])
+        self.assertNotIn("WeChat", first["summaries"][0]["summary"])
 
     def test_weekly_summary_uses_llm_generator_when_available(self):
         self.store.sync_gmail_records(
@@ -365,14 +366,14 @@ class ExecutiveMemoryTests(unittest.TestCase):
             "user-a",
             summary_generator=lambda executive: {
                 "summary": f"LLM summary for {executive['email']}",
-                "source_types": ["gmail", "wechat_reserved"],
+                "source_types": ["gmail"],
                 "model": "qwen-plus",
             },
         )
 
         self.assertEqual(result["summaries"][0]["summary"], "LLM summary for alice@acme.com")
         self.assertEqual(result["summaries"][0]["model"], "qwen-plus")
-        self.assertEqual(result["summaries"][0]["sourceTypes"], ["gmail", "wechat_reserved"])
+        self.assertEqual(result["summaries"][0]["sourceTypes"], ["gmail"])
 
     def test_executive_group_api_returns_400_for_duplicate_create_and_rename(self):
         collector = OutputCollectorService(store=OutputStore(base_dir=self.runtime_dir / "output-api-duplicates"))

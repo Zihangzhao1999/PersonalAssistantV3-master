@@ -985,13 +985,13 @@ class ExecutiveMemoryStore:
                 if isinstance(generated, dict) and sanitize_text(generated.get("summary", "")).strip():
                     return {
                         "summary": sanitize_text(generated.get("summary", "")).strip(),
-                        "source_types": _summary_source_types(generated.get("source_types") or ["gmail", "notes", "wechat_reserved"]),
+                        "source_types": _summary_source_types(generated.get("source_types") or ["gmail"]),
                         "model": sanitize_text(generated.get("model", "")).strip() or "llm",
                     }
                 if isinstance(generated, str) and sanitize_text(generated).strip():
                     return {
                         "summary": sanitize_text(generated).strip(),
-                        "source_types": ["gmail", "notes", "wechat_reserved"],
+                        "source_types": ["gmail"],
                         "model": "llm",
                     }
             except Exception:
@@ -999,7 +999,7 @@ class ExecutiveMemoryStore:
                 pass
         return {
             "summary": _fallback_weekly_summary(executive),
-            "source_types": ["gmail", "notes", "wechat_reserved"],
+            "source_types": ["gmail"],
             "model": "fallback",
         }
 
@@ -1054,7 +1054,7 @@ class ExecutiveMemoryStore:
             "name": executive.get("name", ""),
             "email": executive.get("email", ""),
             "summary": row["summary"],
-            "sourceTypes": json.loads(row["source_types_json"] or "[]"),
+            "sourceTypes": _summary_source_types(json.loads(row["source_types_json"] or "[]")),
             "model": row["model"],
             "generatedAt": row["generated_at"],
             "nextRefreshAt": row["next_refresh_at"],
@@ -1216,9 +1216,11 @@ def _summary_source_types(values: Any) -> list[str]:
     normalized: list[str] = []
     for value in values:
         text = sanitize_text(value).strip()
+        if text != "gmail":
+            continue
         if text and text not in normalized:
             normalized.append(text)
-    return normalized
+    return normalized or ["gmail"]
 
 
 def _fallback_weekly_summary(executive: dict[str, Any]) -> str:
@@ -1227,7 +1229,6 @@ def _fallback_weekly_summary(executive: dict[str, Any]) -> str:
     company_context = sanitize_text(executive.get("company", "") or executive.get("domain", "")).strip()
     groups = executive.get("groups") or []
     group_names = ", ".join(sanitize_text(group.get("name", "")).strip() for group in groups if group.get("name")) or "Ungrouped"
-    notes = sanitize_text(executive.get("notes", "")).strip()
     sources = executive.get("sources") or []
     snippets = [
         sanitize_text(source.get("snippet", "")).strip()
@@ -1246,9 +1247,6 @@ def _fallback_weekly_summary(executive: dict[str, Any]) -> str:
         parts.append("Recent Gmail context: " + " / ".join(snippets[:3]))
     else:
         parts.append("Recent Gmail context: no stored source snippets yet.")
-    if notes:
-        parts.append(f"Saved notes: {notes}")
-    parts.append("WeChat context: reserved; no WeChat conversation source is connected yet.")
     return "\n".join(parts)
 
 
