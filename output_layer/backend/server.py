@@ -468,6 +468,15 @@ def create_handler(
                     return
                 write_json_response(self, {"status": "deleted"})
                 return
+            if parsed.path.startswith("/api/executive-summaries/"):
+                summary_id = parsed.path.split("/api/executive-summaries/", 1)[-1]
+                try:
+                    collector.store.delete_executive_summary(_user_id_from_auth(auth), summary_id)
+                except KeyError as exc:
+                    write_json_response(self, {"error": str(exc)}, HTTPStatus.NOT_FOUND)
+                    return
+                write_json_response(self, {"status": "deleted"})
+                return
             if parsed.path.startswith("/api/executives/"):
                 executive_id = parsed.path.split("/api/executives/", 1)[-1]
                 try:
@@ -780,6 +789,15 @@ def create_fastapi_app(
     def list_executive_summaries(request: FastAPIRequest):
         auth = require_auth(request)
         return collector.store.list_executive_summaries(_user_id_from_auth(auth))
+
+    @app.delete("/api/executive-summaries/{summary_id}")
+    def delete_executive_summary(summary_id: str, request: FastAPIRequest):
+        auth = require_auth(request)
+        try:
+            collector.store.delete_executive_summary(_user_id_from_auth(auth), summary_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return {"status": "deleted"}
 
     @app.get("/api/executives/{executive_id}")
     def get_executive(executive_id: str, request: FastAPIRequest):

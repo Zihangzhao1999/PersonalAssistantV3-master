@@ -375,6 +375,26 @@ class ExecutiveMemoryTests(unittest.TestCase):
         self.assertEqual(result["summaries"][0]["model"], "qwen-plus")
         self.assertEqual(result["summaries"][0]["sourceTypes"], ["gmail"])
 
+    def test_deleted_weekly_summary_stays_hidden_until_next_refresh_window(self):
+        self.store.sync_gmail_records(
+            "user-a",
+            [self._record("msg-1", "Alice Chen <alice@acme.com>", "Planning the launch.")],
+        )
+        first = self.store.list_weekly_summaries("user-a")
+
+        self.store.delete_weekly_summary("user-a", first["summaries"][0]["id"])
+        second = self.store.list_weekly_summaries(
+            "user-a",
+            summary_generator=lambda executive: {
+                "summary": f"Regenerated summary for {executive['email']}",
+                "source_types": ["gmail"],
+                "model": "qwen-plus",
+            },
+        )
+
+        self.assertEqual(second["summaries"], [])
+        self.assertEqual(second["generated"], 0)
+
     def test_executive_group_api_returns_400_for_duplicate_create_and_rename(self):
         collector = OutputCollectorService(store=OutputStore(base_dir=self.runtime_dir / "output-api-duplicates"))
         server = ThreadingHTTPServer(("127.0.0.1", 0), create_handler(collector))

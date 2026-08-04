@@ -144,7 +144,7 @@ export default function Dashboard({ refreshToken }: { refreshToken: number }) {
             One calm surface for fast, high-stakes decisions.
           </Typography.Title>
           <Typography.Paragraph className="banner-description">
-            Skylar condenses operational risk, execution pressure, and strategic briefings into a single flagship dashboard built for leadership review.
+            June condenses operational risk, execution pressure, and strategic briefings into a single flagship dashboard built for leadership review.
           </Typography.Paragraph>
         </div>
         <DesktopUpdateCard />

@@ -1,4 +1,4 @@
-"""First-run configuration storage for the packaged Skylar desktop app."""
+"""First-run configuration storage for the packaged June desktop app."""
 
 from __future__ import annotations
 
@@ -98,7 +98,7 @@ DESKTOP_SETUP_FIELDS = (
     },
     {
         "key": "EXECUTIVE_MEMORY_GMAIL_QUERY",
-        "label": "Executive Memory Gmail query",
+        "label": "Contact Memory Gmail query",
         "module": "google",
         "required": False,
         "secret": False,
@@ -107,7 +107,7 @@ DESKTOP_SETUP_FIELDS = (
     },
     {
         "key": "EXECUTIVE_MEMORY_GMAIL_MAX_RESULTS",
-        "label": "Executive Memory Gmail max results",
+        "label": "Contact Memory Gmail max results",
         "module": "google",
         "required": False,
         "secret": False,
@@ -485,7 +485,7 @@ class DesktopSetupStore:
 
     def _write_env(self, values: dict[str, str]) -> None:
         self._ensure_dirs()
-        lines = ["# Skylar desktop local configuration. Do not commit this file."]
+        lines = ["# June desktop local configuration. Do not commit this file."]
         for key in sorted(values):
             value = values[key]
             lines.append(f"{key}={self._format_env_value(value)}")
@@ -545,10 +545,10 @@ def oauth_callback_html(success: bool, message: str) -> str:
     escaped = message.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
     return f"""<!doctype html>
 <html>
-  <head><meta charset="utf-8"><title>Skylar Google OAuth</title></head>
+  <head><meta charset="utf-8"><title>June Google OAuth</title></head>
   <body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; margin: 48px;">
     <h1 style="color: {color};">{status}</h1>
     <p>{escaped}</p>
-    <p>You can close this browser tab and return to Skylar.</p>
+    <p>You can close this browser tab and return to June.</p>
   </body>
 </html>"""

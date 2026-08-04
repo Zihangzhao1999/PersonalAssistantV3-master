@@ -77,7 +77,7 @@ export default function App() {
 
   useEffect(() => {
     const pageLabel = PAGE_TITLES[page] || "Control Center";
-    document.title = `Skylar | ${pageLabel}`;
+    document.title = `June | ${pageLabel}`;
   }, [page]);
 
   let content = <Dashboard refreshToken={refreshToken} />;

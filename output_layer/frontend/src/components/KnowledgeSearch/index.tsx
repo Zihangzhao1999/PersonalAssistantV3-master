@@ -40,7 +40,7 @@ export default function KnowledgeSearch({
             onPressEnter={() => onSearch(query)}
           />
           <Button type="primary" onClick={() => onSearch(query)} loading={loading}>
-            Ask Skylar
+            Ask June
           </Button>
         </div>
       </Card>

@@ -49,7 +49,7 @@ export default function DesktopSetup({ refreshToken = 0 }: { refreshToken?: numb
         })
       );
       await saveDesktopSetupConfig(payload);
-      message.success("Desktop setup saved. Restart Skylar to apply background automation changes.");
+      message.success("Desktop setup saved. Restart June to apply background automation changes.");
       load();
     } catch (error) {
       if (error instanceof Error && "errorFields" in error) {
@@ -127,14 +127,14 @@ export default function DesktopSetup({ refreshToken = 0 }: { refreshToken?: numb
         <Space direction="vertical" size={12} style={{ width: "100%" }}>
           <div className="section-heading">
             <span className="eyebrow">First run</span>
-            <Typography.Title level={2}>Skylar desktop setup</Typography.Title>
+            <Typography.Title level={2}>June desktop setup</Typography.Title>
             <Typography.Paragraph>
               Configure local credentials in your user data directory. Secrets stay on this machine and are never bundled
               with the installer.
             </Typography.Paragraph>
           </div>
           {schema?.setup_complete ? (
-            <Alert type="success" showIcon message="Setup is complete. Restart Skylar to launch all background automation with the saved credentials." />
+            <Alert type="success" showIcon message="Setup is complete. Restart June to launch all background automation with the saved credentials." />
           ) : (
             <Alert type="warning" showIcon message="Setup is incomplete. Fill the required fields and complete Google OAuth before relying on Gmail, Drive, Asana, and LLM features." />
           )}

@@ -233,6 +233,7 @@ class ExecutiveMemoryStore:
                     model TEXT NOT NULL DEFAULT 'fallback',
                     generated_at TEXT NOT NULL,
                     next_refresh_at TEXT NOT NULL,
+                    deleted_at TEXT NOT NULL DEFAULT '',
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL,
                     UNIQUE(user_id, executive_id)
@@ -240,6 +241,7 @@ class ExecutiveMemoryStore:
                 """
             )
             self._migrate_executive_groups_manual_uniqueness(connection)
+            self._ensure_executive_summaries_deleted_at(connection)
             cursor.executescript(
                 """
                 CREATE UNIQUE INDEX IF NOT EXISTS idx_executive_groups_domain_unique
@@ -285,6 +287,13 @@ class ExecutiveMemoryStore:
             """
         )
         cursor.execute(f"DROP TABLE {legacy_table}")
+
+    def _ensure_executive_summaries_deleted_at(self, connection: sqlite3.Connection) -> None:
+        cursor = connection.cursor()
+        cursor.execute("PRAGMA table_info(executive_summaries)")
+        columns = {row["name"] for row in cursor.fetchall()}
+        if "deleted_at" not in columns:
+            cursor.execute("ALTER TABLE executive_summaries ADD COLUMN deleted_at TEXT NOT NULL DEFAULT ''")
 
     def _with_schema_retry(self, operation: Callable[[], T]) -> T:
         try:
@@ -419,7 +428,15 @@ class ExecutiveMemoryStore:
                 for row in rows:
                     executive = self._executive_payload(connection, dict(row), include_sources=True)
                     existing = self._get_summary_row(connection, user_id, executive["id"])
-                    if existing is None or not _summary_is_fresh(existing["generated_at"]):
+                    existing_payload = dict(existing) if existing is not None else None
+                    if (
+                        existing_payload is not None
+                        and existing_payload.get("deleted_at")
+                        and _summary_is_fresh(existing_payload["generated_at"])
+                    ):
+                        reused += 1
+                        continue
+                    if existing_payload is None or existing_payload.get("deleted_at") or not _summary_is_fresh(existing_payload["generated_at"]):
                         summary = self._generate_weekly_summary(executive, summary_generator=summary_generator)
                         existing = self._upsert_summary(connection, user_id, executive["id"], summary)
                         generated += 1
@@ -430,6 +447,23 @@ class ExecutiveMemoryStore:
             return {"summaries": summaries, "generated": generated, "reused": reused}
 
         return self._with_schema_retry(_query)
+
+    def delete_weekly_summary(self, user_id: str, summary_id: str) -> None:
+        """Hide one generated contact summary until its next weekly refresh window."""
+        now = utc_now().isoformat()
+        with closing(self._connect()) as connection:
+            cursor = connection.cursor()
+            cursor.execute(
+                "SELECT id FROM executive_summaries WHERE user_id = ? AND id = ?",
+                (user_id, summary_id),
+            )
+            if cursor.fetchone() is None:
+                raise KeyError(f"Executive summary not found: {summary_id}")
+            cursor.execute(
+                "UPDATE executive_summaries SET deleted_at = ?, updated_at = ? WHERE user_id = ? AND id = ?",
+                (now, now, user_id, summary_id),
+            )
+            connection.commit()
 
     def update_executive(self, user_id: str, executive_id: str, updates: dict[str, Any]) -> dict[str, Any]:
         allowed = {"name", "email", "title", "company", "domain", "notes"}
@@ -1019,14 +1053,15 @@ class ExecutiveMemoryStore:
             """
             INSERT INTO executive_summaries (
                 id, user_id, executive_id, summary, source_types_json, model,
-                generated_at, next_refresh_at, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                generated_at, next_refresh_at, deleted_at, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(user_id, executive_id) DO UPDATE SET
                 summary = excluded.summary,
                 source_types_json = excluded.source_types_json,
                 model = excluded.model,
                 generated_at = excluded.generated_at,
                 next_refresh_at = excluded.next_refresh_at,
+                deleted_at = '',
                 updated_at = excluded.updated_at
             """,
             (
@@ -1038,6 +1073,7 @@ class ExecutiveMemoryStore:
                 sanitize_text(summary.get("model", "")).strip() or "fallback",
                 now,
                 next_refresh,
+                "",
                 now,
                 now,
             ),

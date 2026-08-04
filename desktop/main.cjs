@@ -112,7 +112,7 @@ function configureUpdater() {
   autoUpdater.on("update-available", (info) => {
     setUpdaterState({
       status: "available",
-      message: `Skylar ${info.version || "update"} is available.`,
+      message: `June ${info.version || "update"} is available.`,
       updateInfo: info,
       progress: null,
       error: null
@@ -121,7 +121,7 @@ function configureUpdater() {
   autoUpdater.on("update-not-available", (info) => {
     setUpdaterState({
       status: "not-available",
-      message: "Skylar is up to date.",
+      message: "June is up to date.",
       updateInfo: info,
       progress: null,
       error: null
@@ -138,7 +138,7 @@ function configureUpdater() {
   autoUpdater.on("update-downloaded", (info) => {
     setUpdaterState({
       status: "downloaded",
-      message: "Update downloaded. Restarting Skylar to install...",
+      message: "Update downloaded. Restarting June to install...",
       updateInfo: info,
       progress: null,
       error: null
@@ -163,7 +163,7 @@ async function checkForUpdates(manual = true) {
     return setUpdaterState({
       supported: false,
       status: "unsupported",
-      message: "Update checks are available after installing the packaged Skylar desktop app."
+      message: "Update checks are available after installing the packaged June desktop app."
     });
   }
   configureUpdater();
@@ -208,7 +208,7 @@ function installDownloadedUpdate() {
   }
   setUpdaterState({
     status: "installing",
-    message: "Installing update and restarting Skylar...",
+    message: "Installing update and restarting June...",
     error: null
   });
   quitting = true;
@@ -263,7 +263,7 @@ function startSupervisor() {
   });
   supervisorProcess.on("exit", (code) => {
     if (!quitting && code && code !== 0) {
-      dialog.showErrorBox("Skylar failed to start", `The local runtime exited with code ${code}. Check logs in ${path.join(userDataDir(), "data", "formal-runtime")}.`);
+      dialog.showErrorBox("June failed to start", `The local runtime exited with code ${code}. Check logs in ${path.join(userDataDir(), "data", "formal-runtime")}.`);
     }
   });
 }
@@ -289,7 +289,7 @@ async function createWindow() {
     height: 960,
     minWidth: 1100,
     minHeight: 720,
-    title: "Skylar",
+    title: "June",
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
@@ -321,7 +321,7 @@ app.whenReady().then(async () => {
   setUpdaterState({
     supported: app.isPackaged,
     status: app.isPackaged ? "idle" : "unsupported",
-    message: app.isPackaged ? "Ready to check for updates." : "Update checks are available after installing Skylar."
+    message: app.isPackaged ? "Ready to check for updates." : "Update checks are available after installing June."
   });
   registerUpdaterIpc();
   startSupervisor();
@@ -332,7 +332,7 @@ app.whenReady().then(async () => {
       setTimeout(() => checkForUpdates(false), 3000);
     }
   } catch (error) {
-    dialog.showErrorBox("Skylar startup timeout", `${error.message}\n\nLogs: ${path.join(userDataDir(), "data", "formal-runtime")}`);
+    dialog.showErrorBox("June startup timeout", `${error.message}\n\nLogs: ${path.join(userDataDir(), "data", "formal-runtime")}`);
     app.quit();
   }
 });

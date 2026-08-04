@@ -20,6 +20,7 @@ import {
   addExecutiveToGroup,
   createExecutiveGroup,
   deleteExecutiveGroup,
+  deleteExecutiveSummary,
   Executive,
   ExecutiveGroupSummary,
   ExecutiveSummary,
@@ -27,6 +28,7 @@ import {
   getExecutiveGroups,
   getExecutiveSummaries,
   getExecutives,
+  hideExecutive,
   removeExecutiveFromGroup,
   syncExecutivesFromGmail,
   updateExecutive,
@@ -240,19 +242,54 @@ export default function ExecutiveMemory({ refreshToken }: { refreshToken: number
     }
   };
 
+  const deleteContact = async (executive: Executive) => {
+    try {
+      await hideExecutive(executive.id);
+      message.success("Contact deleted from memory.");
+      if (memoryExecutive?.id === executive.id) {
+        setMemoryExecutive(null);
+      }
+      await loadData();
+      await loadSummaries();
+    } catch (requestError) {
+      message.error(formatApiError(requestError, "Unable to delete contact."));
+    }
+  };
+
+  const deleteSummary = async (summary: ExecutiveSummary) => {
+    try {
+      await deleteExecutiveSummary(summary.id);
+      message.success("Summary deleted.");
+      await loadSummaries();
+    } catch (requestError) {
+      message.error(formatApiError(requestError, "Unable to delete summary."));
+    }
+  };
+
   const columns = [
     {
       title: "Name",
       dataIndex: "name",
       key: "name",
       render: (_: string, executive: Executive) => (
-        <Space direction="vertical" size={0}>
+        <Space direction="vertical" size={4}>
           <Typography.Text strong>{executive.name || "(unknown)"}</Typography.Text>
           {executive.email ? (
             <Typography.Text type="secondary">{executive.email}</Typography.Text>
           ) : (
             <Typography.Text type="secondary">No email</Typography.Text>
           )}
+          <Popconfirm
+            title="Delete this contact?"
+            description="The contact is hidden from Contact Memory. Gmail messages are not deleted."
+            okText="Delete"
+            okButtonProps={{ danger: true }}
+            onConfirm={() => void deleteContact(executive)}
+          >
+            <Button size="small" danger>
+              Delete contact
+            </Button>
+          </Popconfirm>
         </Space>
       ),
     },
@@ -339,7 +376,7 @@ export default function ExecutiveMemory({ refreshToken }: { refreshToken: number
         <div className="section-copy">
           <span className="section-label">Gmail-sourced relationship memory</span>
           <Typography.Title level={2} className="panel-title">
-            Contacts & Executive Memory
+            Contact Memory
           </Typography.Title>
           <Typography.Paragraph className="panel-subtitle">
             Extract replyable contacts from recent Primary Gmail, enrich executive titles when detected, auto-group by company domain, and keep manual relationship groups under your control. Default sync scans the latest 100 Primary emails and skips no-reply or notification senders.
@@ -470,14 +507,27 @@ export default function ExecutiveMemory({ refreshToken }: { refreshToken: number
                 {summaries.map((summary) => (
                   <Card key={summary.id} size="small">
                     <Space direction="vertical" size={8} style={{ width: "100%" }}>
-                      <Space wrap>
-                        <Typography.Text strong>{summary.name || summary.email || "(unknown)"}</Typography.Text>
-                        <Tag>{summary.model}</Tag>
-                        {summary.sourceTypes.map((sourceType) => (
-                          <Tag key={sourceType} color={sourceType === "gmail" ? "green" : "default"}>
-                            {sourceType}
-                          </Tag>
-                        ))}
+                      <Space wrap style={{ width: "100%", justifyContent: "space-between" }}>
+                        <Space wrap>
+                          <Typography.Text strong>{summary.name || summary.email || "(unknown)"}</Typography.Text>
+                          <Tag>{summary.model}</Tag>
+                          {summary.sourceTypes.map((sourceType) => (
+                            <Tag key={sourceType} color={sourceType === "gmail" ? "green" : "default"}>
+                              {sourceType}
+                            </Tag>
+                          ))}
+                        </Space>
+                        <Popconfirm
+                          title="Delete this summary?"
+                          description="The current weekly summary is hidden until the next weekly refresh window."
+                          okText="Delete"
+                          okButtonProps={{ danger: true }}
+                          onConfirm={() => void deleteSummary(summary)}
+                        >
+                          <Button size="small" danger>
+                            Delete summary
+                          </Button>
+                        </Popconfirm>
                       </Space>
                       <Typography.Paragraph style={{ whiteSpace: "pre-wrap", marginBottom: 0 }}>
                         {summary.summary}

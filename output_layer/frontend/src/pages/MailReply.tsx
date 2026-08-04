@@ -140,9 +140,9 @@ export default function MailReply({ refreshToken }: { refreshToken: number }) {
             }
           : { drafts: [updatedDraft] }
       );
-      message.success("Sender saved to Executive Memory.");
+      message.success("Sender saved to Contact Memory.");
     } catch (requestError) {
-      message.error(formatApiError(requestError, "Unable to save the sender to Executive Memory."));
+      message.error(formatApiError(requestError, "Unable to save the sender to Contact Memory."));
     } finally {
       setMemoryIds((previous) => ({ ...previous, [draft.draft_id]: false }));
     }

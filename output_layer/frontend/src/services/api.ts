@@ -478,6 +478,12 @@ export function getExecutiveSummaries() {
   return requestJson<ExecutiveSummaryPayload>("/api/executive-summaries");
 }
 
+export function deleteExecutiveSummary(summaryId: string) {
+  return requestJson<{ status: string }>(`/api/executive-summaries/${summaryId}`, {
+    method: "DELETE"
+  });
+}
+
 export function updateExecutive(executiveId: string, payload: Partial<Pick<Executive, "name" | "email" | "title" | "company" | "domain" | "notes">>) {
   return requestJson<{ executive: Executive }>(`/api/executives/${executiveId}`, {
     method: "PATCH",

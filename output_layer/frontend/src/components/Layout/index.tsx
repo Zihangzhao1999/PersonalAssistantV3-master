@@ -17,8 +17,7 @@ const ITEMS = [
   { key: "risks", label: "Risks" },
   { key: "tasks", label: "Tasks" },
   { key: "mail-reply", label: "Mail Reply" },
-  { key: "doc-drafts", label: "Doc Drafts" },
-  { key: "executive-memory", label: "Executive Memory" },
+  { key: "executive-memory", label: "Contact Memory" },
   { key: "briefings", label: "Briefings" },
   { key: "search", label: "Knowledge Q&A" },
   { key: "settings", label: "Settings" },
@@ -73,7 +72,7 @@ const PAGE_META: Record<string, { eyebrow: string; title: string; description: s
   },
   setup: {
     eyebrow: "First-run setup",
-    title: "Skylar desktop setup",
+    title: "June desktop setup",
     description: "Configure local Gmail, Drive, Asana, and LLM credentials without editing files or using a terminal.",
   },
 };
@@ -116,7 +115,7 @@ export default function AppLayout({
         <div className="app-brand">
           <span className="brand-pill">Flagship workspace</span>
           <Typography.Title level={3} className="brand-title">
-            Skylar
+            June
           </Typography.Title>
           <Typography.Paragraph className="brand-subtitle">
             Decision console

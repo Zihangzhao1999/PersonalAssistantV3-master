@@ -611,6 +611,9 @@ class OutputStore:
             summary_generator = None
         return self.executive_memory.list_weekly_summaries(user_id, summary_generator=summary_generator)
 
+    def delete_executive_summary(self, user_id: str, summary_id: str) -> None:
+        self.executive_memory.delete_weekly_summary(user_id, summary_id)
+
     def get_executive(self, user_id: str, executive_id: str) -> dict:
         return self.executive_memory.get_executive(user_id, executive_id)
 
